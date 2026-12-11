@@ -219,6 +219,28 @@ ok(
   "getDate() on a stored date names the previous day west of UTC"
 );
 
+console.log(String.fromCharCode(10) + "=== decoration does not take clicks ===");
+
+/**
+ * The hero paints two big blurred circles behind its text. Being absolutely
+ * positioned puts them above the static content that follows, so the 400px
+ * one sat on top of the buttons and ate their clicks: "See a Live Demo" was
+ * dead outright, and whether it reached "Start 14-Day Free Trial" as well
+ * depended on the window width — which is how it worked on one screen and
+ * not on another, with nothing on the page explaining the difference.
+ *
+ * Anything absolutely positioned purely to be looked at needs pointerEvents.
+ */
+const blobs = [...src.matchAll(/position:"absolute"[^}]*borderRadius:"50%"[^}]*/g)].map((m) => m[0]);
+const decorative = blobs.filter((b) => /filter:"blur\(|rgba\(255,255,255,\.08\)/.test(b));
+ok(
+  "every decorative circle is click-through",
+  decorative.length > 0 && decorative.every((b) => b.includes('pointerEvents:"none"')),
+  decorative.length === 0
+    ? "found none to check — the hero glows may have been renamed"
+    : `${decorative.filter((b) => !b.includes('pointerEvents:"none"')).length} of ${decorative.length} would swallow a click`
+);
+
 console.log("\n=== controls a finger has to reach ===");
 
 /**

@@ -592,7 +592,8 @@ const Sidebar=({nav,tab,setTab,user,inst,collapsed,setCollapsed,onLogout,lockCol
       </div>
       {/* User pill */}
       {!collapsed&&<div style={{margin:"12px 10px",background:G(ic.color,T.green),borderRadius:13,padding:"14px 16px",position:"relative",overflow:"hidden"}}>
-        <div style={{position:"absolute",top:-20,right:-20,width:80,height:80,borderRadius:"50%",background:"rgba(255,255,255,.08)"}}/>
+        {/* Decoration, same as the hero glows — it must not take a click. */}
+        <div style={{position:"absolute",top:-20,right:-20,width:80,height:80,borderRadius:"50%",background:"rgba(255,255,255,.08)",pointerEvents:"none"}}/>
         <Av name={user.name} size={34} bg="rgba(255,255,255,.2)" fs={12}/>
         <div style={{fontSize:13,fontWeight:700,color:"#fff",marginTop:8,lineHeight:1.2}}>{user.name}</div>
         <div style={{fontSize:10,color:"rgba(255,255,255,.5)",marginTop:2,textTransform:"capitalize"}}>{user.role}</div>
@@ -1459,8 +1460,19 @@ const Landing=({onLogin,onSignup,onDemoLogin})=>{
       </nav>
       {/* Hero */}
       <div style={{background:G(T.forest,"#0C2A1C","160deg"),padding:"96px 64px 88px",textAlign:"center",position:"relative",overflow:"hidden"}}>
-        <div style={{position:"absolute",top:"10%",left:"5%",width:300,height:300,borderRadius:"50%",background:"rgba(82,183,136,.08)",filter:"blur(60px)"}}/>
-        <div style={{position:"absolute",bottom:"0%",right:"5%",width:400,height:400,borderRadius:"50%",background:"rgba(201,168,76,.06)",filter:"blur(80px)"}}/>
+        {/*
+          Two blurred glows behind the hero. `pointerEvents:"none"` because
+          they are paint, not surface.
+
+          Being absolutely positioned puts them above the static content that
+          follows, so the 400px one sat on top of the buttons and swallowed
+          their clicks — "See a Live Demo" was dead outright, and whether it
+          reached "Start 14-Day Free Trial" too depended on the window width,
+          which is why the button worked here and not on the reporter's
+           screen. Nothing happened and nothing explained why.
+        */}
+        <div style={{position:"absolute",top:"10%",left:"5%",width:300,height:300,borderRadius:"50%",background:"rgba(82,183,136,.08)",filter:"blur(60px)",pointerEvents:"none"}}/>
+        <div style={{position:"absolute",bottom:"0%",right:"5%",width:400,height:400,borderRadius:"50%",background:"rgba(201,168,76,.06)",filter:"blur(80px)",pointerEvents:"none"}}/>
         <div style={{display:"inline-flex",alignItems:"center",gap:8,background:"rgba(82,183,136,.15)",border:"1px solid rgba(82,183,136,.3)",borderRadius:99,padding:"6px 18px",marginBottom:28}}>
           <span style={{color:T.mint,fontSize:12}}>✦</span>
           {/* What it is, not who is supposedly using it. */}
