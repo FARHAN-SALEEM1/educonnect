@@ -39,6 +39,7 @@ const as = (t) => ({
   get: (u) => request(app).get(u).set("Authorization", `Bearer ${t}`),
   post: (u) => request(app).post(u).set("Authorization", `Bearer ${t}`),
   patch: (u) => request(app).patch(u).set("Authorization", `Bearer ${t}`),
+  delete: (u) => request(app).delete(u).set("Authorization", `Bearer ${t}`),
 });
 
 let sa, admin, instId;
@@ -363,6 +364,54 @@ describe("assigning into a class from another year", () => {
 
     const after = await prismaRaw.student.findUnique({ where: { id: child.body.data.id } });
     expect(after.grade, "a refused assignment must not half-apply").toBe("Grade 1");
+  });
+});
+
+describe("a class teacher who leaves", () => {
+  /**
+   * Removing a teacher already released their subjects and their timetable
+   * periods, with a comment explaining why: a soft delete never fires the
+   * schema's own SetNull, and the nested include that reads a teacher is not
+   * something the soft-delete extension reaches.
+   *
+   * Classes were added after that was written and were missed the same way,
+   * so a class went on naming a class teacher who had left the school — the
+   * one person a parent is told to ask for.
+   */
+  it("stops being named by the class", async () => {
+    if (skip()) return;
+    const cls = (await makeClass("Grade 20", "A", "20A")).body.data.id;
+    const teacher = await as(admin)
+      .post("/api/teachers")
+      .send({ name: "Departing Sir", email: `departing.${stamp}@test.edu` });
+
+    const set = await as(admin)
+      .patch(`/api/classes/${cls}`)
+      .send({ classTeacherId: teacher.body.data.id });
+    expect(set.body.data.classTeacher?.name).toBe("Departing Sir");
+
+    const removed = await as(admin).delete(`/api/teachers/${teacher.body.data.id}`);
+    expect(removed.status).toBe(200);
+    expect(removed.body.message, "it should say the class now needs one").toMatch(
+      /1 class needs a class teacher/
+    );
+
+    const after = (await as(admin).get(`/api/classes/${cls}`)).body.data;
+    expect(after.classTeacher, "a class cannot be led by somebody who has left").toBeNull();
+  });
+
+  it("refuses a teacher from another school in the first place", async () => {
+    if (skip()) return;
+    const outsider = await prismaRaw.teacher.findFirst({
+      where: { instituteId: { not: instId }, deletedAt: null },
+      select: { id: true },
+    });
+    if (!outsider) return;
+
+    const cls = (await makeClass("Grade 21", "A", "21A")).body.data.id;
+    const res = await as(admin).patch(`/api/classes/${cls}`).send({ classTeacherId: outsider.id });
+
+    expect(res.status).toBe(400);
   });
 });
 

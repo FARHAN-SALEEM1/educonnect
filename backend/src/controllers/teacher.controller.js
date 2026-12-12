@@ -390,14 +390,25 @@ export const deleteTeacher = asyncHandler(async (req, res) => {
    * soft-delete extension does not reach — so the schedule went on printing
    * someone who had left, and conflictsFor matches the scalar teacherId, so it
    * went on defending their periods against the colleague taking over.
+   *
+   * Classes were added after this and were missed the same way: a class went
+   * on naming a class teacher who had left, through the same kind of nested
+   * include, so the one person a parent is told to ask for was gone.
    */
   let freedPeriods = 0;
+  let freedClasses = 0;
   await prisma.$transaction(async (tx) => {
     await tx.subject.updateMany({ where: { teacherId: teacher.id }, data: { teacherId: null } });
     freedPeriods = (
       await tx.timetableSlot.updateMany({
         where: { teacherId: teacher.id },
         data: { teacherId: null },
+      })
+    ).count;
+    freedClasses = (
+      await tx.academicClass.updateMany({
+        where: { classTeacherId: teacher.id },
+        data: { classTeacherId: null },
       })
     ).count;
     await tx.teacher.update({
@@ -415,16 +426,24 @@ export const deleteTeacher = asyncHandler(async (req, res) => {
     action: "teacher.delete",
     entity: "Teacher",
     entityId: teacher.id,
-    meta: { name: teacher.name, soft: true, freedPeriods },
+    meta: { name: teacher.name, soft: true, freedPeriods, freedClasses },
   });
+
+  /**
+   * What the school now has to fill. Each of these is a gap somebody has to
+   * notice: a period with nobody teaching it, and a class with nobody a parent
+   * can be told to ask for.
+   */
+  const released = [
+    freedPeriods && `${count(freedPeriods, "timetable period")} ${freedPeriods === 1 ? "needs" : "need"} a teacher`,
+    freedClasses && `${count(freedClasses, "class", "classes")} ${freedClasses === 1 ? "needs" : "need"} a class teacher`,
+  ].filter(Boolean);
 
   return ok(
     res,
     null,
     `${teacher.name} removed. Their subjects are now unassigned` +
-      (freedPeriods
-        ? `, and ${count(freedPeriods,"timetable period")} now ${freedPeriods===1?"needs":"need"} a teacher.`
-        : ".")
+      (released.length ? `, and ${released.join(", and ")}.` : ".")
   );
 });
 

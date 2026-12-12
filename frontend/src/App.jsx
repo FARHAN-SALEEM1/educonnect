@@ -4482,6 +4482,18 @@ const AdminClassesTab=({teachers,students,onChanged})=>{
                 ))}
               </div>
 
+              {/*
+                A student carries a grade and a section with no year on them,
+                so when two rows share that pair only one can hold the roster.
+                Without this line the other one simply reads "0 students",
+                which looks like an empty class rather than last year's.
+              */}
+              {c.holdsTheRoster===false&&(
+                <div style={{fontSize:11.5,color:T.muted,background:T.paper,border:`1px solid ${T.border}`,borderRadius:9,padding:"8px 11px",marginBottom:12,lineHeight:1.6}}>
+                  Its students are counted under another year's {c.name} {c.section}.
+                </div>
+              )}
+
               <div style={{fontSize:12,color:T.muted,marginBottom:14,lineHeight:1.7}}>
                 <div>Room · {c.room||"—"}</div>
                 <div>Class teacher · {c.classTeacher?.name||"Not assigned"}</div>
