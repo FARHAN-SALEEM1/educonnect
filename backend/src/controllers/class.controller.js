@@ -19,12 +19,77 @@ const CLASS_INCLUDE = {
   classTeacher: { select: { id: true, name: true, code: true } },
 };
 
+/**
+ * The year a roster is live for.
+ *
+ * A student carries one grade and one section, with no year attached — so a
+ * class row only describes where somebody sits *now* if the class belongs to
+ * the year the school is actually running. A school that had set up next
+ * year's "Grade 3 A" while this year's still had children in it saw the same
+ * child counted in both, and neither number was wrong on its own.
+ *
+ * A school with no current session yet (one that has only just signed up)
+ * falls back to counting, because the alternative is a Classes screen that
+ * reports nothing at all.
+ */
+const liveYearFor = async (instituteId) => {
+  const session = await prisma.academicSession.findFirst({
+    where: { instituteId, isCurrent: true },
+    select: { name: true },
+  });
+  return session?.name ?? null;
+};
+
+/**
+ * Which class row owns each grade/section pair right now.
+ *
+ * A student carries one grade and one section with no year attached, so when
+ * two class rows share that pair — this year's "Grade 3 A" and next year's —
+ * both counted the same child and neither number was wrong on its own.
+ * Exactly one of them has to claim the roster.
+ *
+ * The one the school is running wins. Where there is none — a year has been
+ * promoted into "Grade 10 A" for 2027-28 before the session rolled over, so
+ * the children already carry it and no current-year class has that pair — the
+ * latest year wins, because students only ever move forward.
+ *
+ * A school with no current session yet falls back to the latest year too.
+ */
+const ownersOf = async (instituteId, liveYear) => {
+  if (!instituteId) return null;
+
+  const all = await prisma.academicClass.findMany({
+    where: { instituteId },
+    select: { id: true, name: true, section: true, academicYear: true },
+  });
+
+  const best = new Map();
+  for (const c of all) {
+    const key = `${c.name}|${c.section}`;
+    const held = best.get(key);
+    if (!held) {
+      best.set(key, c);
+      continue;
+    }
+    const heldIsLive = held.academicYear === liveYear;
+    const cIsLive = c.academicYear === liveYear;
+    if (cIsLive && !heldIsLive) best.set(key, c);
+    else if (cIsLive === heldIsLive && c.academicYear > held.academicYear) best.set(key, c);
+  }
+
+  return new Set([...best.values()].map((c) => c.id));
+};
+
 /** The roster and teaching load behind a class, counted from live data. */
-const withCounts = async (cls) => {
+const withCounts = async (cls, owners) => {
+  const owns = !owners || owners.has(cls.id);
+
   const [students, subjects, slots] = await Promise.all([
-    prisma.student.count({
-      where: { instituteId: cls.instituteId, grade: cls.name, section: cls.section },
-    }),
+    owns
+      ? prisma.student.count({
+          where: { instituteId: cls.instituteId, grade: cls.name, section: cls.section },
+        })
+      : 0,
     prisma.subject.count({
       where: { instituteId: cls.instituteId, OR: [{ grade: cls.name }, { grade: null }] },
     }),
@@ -32,8 +97,19 @@ const withCounts = async (cls) => {
       where: { instituteId: cls.instituteId, grade: cls.name, section: cls.section },
     }),
   ]);
-  return { ...cls, studentCount: students, subjectCount: subjects, slotCount: slots };
+  return {
+    ...cls,
+    studentCount: students,
+    subjectCount: subjects,
+    slotCount: slots,
+    // So a screen can say which row the children are actually counted under.
+    holdsTheRoster: owns,
+  };
 };
+
+/** Both of the above, for the callers that handle one class. */
+const countsFor = async (cls) =>
+  withCounts(cls, await ownersOf(cls.instituteId, await liveYearFor(cls.instituteId)));
 
 /** GET /api/classes */
 export const listClasses = asyncHandler(async (req, res) => {
@@ -59,7 +135,8 @@ export const listClasses = asyncHandler(async (req, res) => {
     orderBy: [{ academicYear: "desc" }, { name: "asc" }, { section: "asc" }],
   });
 
-  const data = await Promise.all(classes.map(withCounts));
+  const owners = await ownersOf(req.instituteId, await liveYearFor(req.instituteId));
+  const data = await Promise.all(classes.map((c) => withCounts(c, owners)));
 
   // Every year present, so the filter can be built without a second call.
   const years = await prisma.academicClass.findMany({
@@ -80,11 +157,13 @@ export const getClass = asyncHandler(async (req, res) => {
   });
   if (!cls) throw ApiError.notFound("Class not found");
 
-  const students = await prisma.student.findMany({
+  const owners = await ownersOf(cls.instituteId, await liveYearFor(cls.instituteId));
+  // Only the row that holds the roster lists anybody.
+  const students = owners.has(cls.id) ? await prisma.student.findMany({
     where: { instituteId: cls.instituteId, grade: cls.name, section: cls.section },
     select: { id: true, name: true, rollNo: true, code: true, status: true },
     orderBy: { rollNo: "asc" },
-  });
+  }) : [];
 
   const slots = await prisma.timetableSlot.findMany({
     where: { instituteId: cls.instituteId, grade: cls.name, section: cls.section },
@@ -95,7 +174,7 @@ export const getClass = asyncHandler(async (req, res) => {
     orderBy: [{ dayOfWeek: "asc" }, { period: "asc" }],
   });
 
-  return ok(res, { ...(await withCounts(cls)), students, timetable: slots });
+  return ok(res, { ...(await withCounts(cls, owners)), students, timetable: slots });
 });
 
 /**
@@ -131,7 +210,7 @@ export const createClass = asyncHandler(async (req, res) => {
   });
 
   audit(req, { action: "class.create", entity: "AcademicClass", entityId: cls.id, meta: { code } });
-  return created(res, await withCounts(cls), `${cls.name} ${cls.section} created`);
+  return created(res, await countsFor(cls), `${cls.name} ${cls.section} created`);
 });
 
 /** PATCH /api/classes/:id */
@@ -200,7 +279,7 @@ export const updateClass = asyncHandler(async (req, res) => {
   });
   return ok(
     res,
-    await withCounts(cls),
+    await countsFor(cls),
     moving && movedStudents
       ? `Class updated — ${plural(movedStudents, "student")} moved with it`
       : "Class updated"
@@ -262,7 +341,7 @@ export const archiveClass = asyncHandler(async (req, res) => {
     entity: "AcademicClass",
     entityId: cls.id,
   });
-  return ok(res, await withCounts(cls), archive ? "Class archived" : "Class restored");
+  return ok(res, await countsFor(cls), archive ? "Class archived" : "Class restored");
 });
 
 /**
@@ -278,6 +357,23 @@ export const assignStudents = asyncHandler(async (req, res) => {
   });
   if (!cls) throw ApiError.notFound("Class not found");
   if (cls.isArchived) throw ApiError.badRequest("That class is archived — restore it before assigning students");
+
+  /**
+   * And it has to be a class the school is actually running.
+   *
+   * Moving a child into a 2024-25 class wrote that class's grade and section
+   * onto them, so the register, the gradebook and their result card all moved
+   * two years back without anything saying so. The year is the one thing the
+   * grade/section pair cannot carry, which is exactly why it has to be checked
+   * here rather than inferred later.
+   */
+  const liveYear = await liveYearFor(cls.instituteId);
+  if (liveYear && cls.academicYear !== liveYear) {
+    throw ApiError.badRequest(
+      `${cls.name} ${cls.section} belongs to ${cls.academicYear}, and the school is running ${liveYear}. ` +
+        `Assign them to a ${liveYear} class, or roll the session over first.`
+    );
+  }
 
   const { studentIds } = req.body;
 
@@ -301,7 +397,7 @@ export const assignStudents = asyncHandler(async (req, res) => {
     meta: { count },
   });
 
-  return ok(res, await withCounts(cls), `${plural(count,"student")} moved into ${cls.name} ${cls.section}`);
+  return ok(res, await countsFor(cls), `${plural(count,"student")} moved into ${cls.name} ${cls.section}`);
 });
 
 /** A teacher must exist inside the same institute before being attached. */

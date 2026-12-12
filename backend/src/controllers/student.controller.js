@@ -484,6 +484,38 @@ export const getStudent = asyncHandler(async (req, res) => {
 });
 
 /** POST /api/students */
+/**
+ * Spell a child's grade and section the way their class spells them.
+ *
+ * A class finds its roster by matching `name`/`section` against the student's
+ * `grade`/`section` exactly, so a school with a "Grade 4 / A" that admits
+ * somebody as "grade 4 / a" has created a child who is invisible to their own
+ * class — and to the register, the gradebook and the parent timetable, which
+ * read the same pair. The validator trims, so stray spaces were already
+ * handled; case was not.
+ *
+ * Snapping only when a class matches on both parts case-insensitively. A
+ * school that genuinely runs "BSCS" and "bscs" as different classes keeps
+ * both, because then neither is a case-insensitive match for one class alone.
+ */
+export const spellLikeTheClass = async (instituteId, grade, section) => {
+  if (!instituteId || !grade || !section) return { grade, section };
+
+  const matches = await prisma.academicClass.findMany({
+    where: {
+      instituteId,
+      isArchived: false,
+      name: { equals: grade, mode: "insensitive" },
+      section: { equals: section, mode: "insensitive" },
+    },
+    select: { name: true, section: true },
+    take: 2,
+  });
+
+  if (matches.length !== 1) return { grade, section };
+  return { grade: matches[0].name, section: matches[0].section };
+};
+
 export const createStudent = asyncHandler(async (req, res) => {
   const { subjectIds, instituteId: _ignored, ...data } = req.body;
   const instituteId = req.instituteId;
@@ -532,6 +564,8 @@ export const createStudent = asyncHandler(async (req, res) => {
   }
 
   await assertBranchInInstitute(data.branchId, instituteId);
+
+  Object.assign(data, await spellLikeTheClass(instituteId, data.grade, data.section));
 
   const code = await nextStudentCode(instituteId);
   const academicSessionId = subjectIds?.length ? await currentSessionId(instituteId) : null;
@@ -818,6 +852,17 @@ export const updateStudent = asyncHandler(async (req, res) => {
   }
 
   await assertBranchInInstitute(data.branchId, current.instituteId);
+
+  if (data.grade !== undefined || data.section !== undefined) {
+    Object.assign(
+      data,
+      await spellLikeTheClass(
+        current.instituteId,
+        data.grade ?? current.grade,
+        data.section ?? current.section
+      )
+    );
+  }
 
   const student = await prisma.student.update({
     where: { id: req.params.id },

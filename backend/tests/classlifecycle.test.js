@@ -280,6 +280,92 @@ describe("promoting a year into the next one", () => {
   });
 });
 
+describe("when two class rows could claim the same children", () => {
+  /**
+   * A student carries one grade and one section, with no year on them. Set up
+   * next year's "Grade 3 A" while this year's still has children in it and
+   * both rows counted the same child — neither number wrong on its own, and
+   * together they said the school had twice the students it has.
+   */
+  it("counts them under the year the school is running", async () => {
+    if (skip()) return;
+    await makeClass("Grade 3", "A", "3A");
+    await admit("Shared Child", "Grade 3", "A", "SH1");
+    const next = await as(admin)
+      .post("/api/classes")
+      .send({ name: "Grade 3", section: "A", code: "3A-NEXT", academicYear: "2028-29" });
+    expect(next.status, "the same name and section is fine in another year").toBe(201);
+
+    const rows = (await as(admin).get("/api/classes?includeArchived=true")).body.data.filter(
+      (c) => c.name === "Grade 3" && c.section === "A"
+    );
+    const counted = rows.filter((c) => c.studentCount > 0);
+
+    expect(counted, "exactly one row may hold the roster").toHaveLength(1);
+    expect(counted[0].academicYear).toBe(YEAR);
+    expect(rows.find((c) => c.academicYear !== YEAR).holdsTheRoster).toBe(false);
+  });
+});
+
+describe("how a grade is spelled", () => {
+  /**
+   * The roster matches the pair exactly, so a school with a "Grade 4 / A"
+   * that admits somebody as "grade 4 / a" has made a child invisible to
+   * their own class, their register and their result card.
+   */
+  it("admits a child into the class they meant, whatever the case", async () => {
+    if (skip()) return;
+    const cls = (await makeClass("Grade 4", "A", "4A")).body.data.id;
+    const made = await admit("Lowercase Child", "grade 4", "a", "LC1");
+
+    expect(made.status).toBe(201);
+    expect(made.body.data.grade, "spelled the way the class spells it").toBe("Grade 4");
+    expect(made.body.data.section).toBe("A");
+    expect(await rosterOf(cls)).toHaveLength(1);
+  });
+
+  it("does the same when a student is edited into a class", async () => {
+    if (skip()) return;
+    const cls = (await makeClass("Grade 4", "B", "4B")).body.data.id;
+    const made = await admit("Edited Child", "Grade 1", "A", "EC1");
+
+    await as(admin).patch(`/api/students/${made.body.data.id}`).send({ grade: "GRADE 4", section: "b" });
+
+    expect(await rosterOf(cls)).toHaveLength(1);
+  });
+
+  it("leaves a spelling alone when no class claims it", async () => {
+    if (skip()) return;
+    const made = await admit("Free Agent", "Playgroup", "Morning", "FA1");
+    expect(made.body.data.grade, "nothing to snap to, so nothing is rewritten").toBe("Playgroup");
+    expect(made.body.data.section).toBe("Morning");
+
+    // And the school then names the class, as it would have to.
+    await makeClass("Playgroup", "Morning", "PGM");
+  });
+});
+
+describe("assigning into a class from another year", () => {
+  it("is refused, because it would move them out of this year's register", async () => {
+    if (skip()) return;
+    const old = await as(admin)
+      .post("/api/classes")
+      .send({ name: "Grade 8", section: "A", code: "8A-OLD", academicYear: "2024-25" });
+    const child = await admit("Time Traveller", "Grade 1", "A", "TT1");
+
+    const res = await as(admin)
+      .post(`/api/classes/${old.body.data.id}/students`)
+      .send({ studentIds: [child.body.data.id] });
+
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/2024-25/);
+    expect(res.body.message, "and say which year it is running").toMatch(new RegExp(YEAR));
+
+    const after = await prismaRaw.student.findUnique({ where: { id: child.body.data.id } });
+    expect(after.grade, "a refused assignment must not half-apply").toBe("Grade 1");
+  });
+});
+
 describe("when the dust settles", () => {
   /**
    * The check a head teacher would actually make: is every child on the roll

@@ -249,7 +249,21 @@ describe("assigning students to a class", () => {
     });
     if (!student) return;
 
-    const made = await makeClass({ name: "QA Move", section: "M" });
+    /**
+      * In the year the school is actually running, because assigning a child
+      * into another year would write that year's grade/section onto them and
+      * move them out of today's register. The far-future YEAR this file uses
+      * elsewhere is for isolation; here it would be the thing under test.
+      */
+    const session = await prismaRaw.academicSession.findFirst({
+      where: { institute: { code: "INS001" }, isCurrent: true },
+      select: { name: true },
+    });
+    const made = await makeClass({
+      name: "QA Move",
+      section: "M",
+      ...(session && { academicYear: session.name }),
+    });
     const res = await asAdmin("post", `/api/classes/${made.body.data.id}/students`).send({
       studentIds: [student.id],
     });
