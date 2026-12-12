@@ -274,6 +274,15 @@ ok("the class form asks the school which year it is in",
   src.includes("const runningYear=useCurrentYear();"),
   "it is back to guessing the year from the calendar");
 
+/**
+ * And the class a child is put in is picked by id, not by name. A grade and
+ * section name one class per campus, so two options reading "Grade 8 A" are a
+ * coin toss unless the campus is on the label and goes with the choice.
+ */
+ok("the class a child is put in is picked by id",
+  src.includes("const c=classes.find(x=>x.id===e.target.value);onPick(c?.name??\"\",c?.section??\"\",c?.branchId??null);"),
+  "picking a class is back to matching on its name, which two campuses share");
+
 console.log("\n=== controls a finger has to reach ===");
 
 /**

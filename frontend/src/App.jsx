@@ -766,9 +766,17 @@ const useClasses=(nonce=0)=>{
  * named a single class, and some admit a child mid-year into a class they
  * have not made yet. It is just no longer the only option.
  */
-const ClassPicker=({classes,grade,section,onPick,onTypeAgain})=>{
+const ClassPicker=({classes,grade,section,branchId,onPick,onTypeAgain})=>{
   const named=classes.length>0;
-  const match=classes.find(c=>c.name===grade&&c.section===section);
+  /*
+   * Keyed by id, not by name, because a grade and section name one class
+   * *per campus*: Gulberg and DHA may each run a Grade 8 A, and two
+   * options reading "Grade 8 A" are a coin toss. Picking one also puts the
+   * child at that campus, so they land on the roster they were chosen for.
+   */
+  const match=classes.find(c=>c.name===grade&&c.section===section&&(branchId?c.branchId===branchId:true))
+    ??classes.find(c=>c.name===grade&&c.section===section);
+  const manyCampuses=new Set(classes.map(c=>c.branchId??"")).size>1;
   /**
    * Derived, not frozen. Seeding this into state picked its answer on the
    * first render — before the classes had arrived — so a school with classes
@@ -796,9 +804,12 @@ const ClassPicker=({classes,grade,section,onPick,onTypeAgain})=>{
 
   return(
     <div style={{gridColumn:"1/-1"}}>
-      <Sel label="Class*" value={match?`${match.name}|${match.section}`:""}
-        onChange={e=>{const[n,s]=e.target.value.split("|");onPick(n??"",s??"");}}
-        options={[{v:"",l:"— choose a class —"},...classes.map(c=>({v:`${c.name}|${c.section}`,l:`${c.name} ${c.section}`}))]}/>
+      <Sel label="Class*" value={match?.id??""}
+        onChange={e=>{const c=classes.find(x=>x.id===e.target.value);onPick(c?.name??"",c?.section??"",c?.branchId??null);}}
+        options={[{v:"",l:"— choose a class —"},...classes.map(c=>({
+          v:c.id,
+          l:manyCampuses&&c.branch?.name?`${c.name} ${c.section} — ${c.branch.name}`:`${c.name} ${c.section}`,
+        }))]}/>
       <div style={{marginTop:-8,marginBottom:10}}>
         <span onClick={()=>setChoice(true)} style={{fontSize:11.5,color:T.muted,cursor:"pointer"}}>
           Not listed? Type the grade and section
@@ -6467,8 +6478,8 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
           {type!=="Student"&&<Inp label="Email*" value={f.email} onChange={e=>s("email",e.target.value)} type="email"/>}
           <Inp label="Phone" value={f.phone} onChange={e=>s("phone",e.target.value)} placeholder="03001234567" maxLength={11}/>
           {type==="Student"&&<>
-            <ClassPicker classes={schoolClasses} grade={f.grade} section={f.section}
-              onPick={(g,sec)=>setF(x=>({...x,grade:g,section:sec}))} onTypeAgain={s}/>
+            <ClassPicker classes={schoolClasses} grade={f.grade} section={f.section} branchId={f.branchId}
+              onPick={(g,sec,b)=>setF(x=>({...x,grade:g,section:sec,branchId:b??x.branchId}))} onTypeAgain={s}/>
             <Inp label="Roll No.*" value={f.roll} onChange={e=>s("roll",e.target.value)} style={{gridColumn:"1/-1"}}/>
             <div style={{gridColumn:"1/-1"}}>
               <Sel label="Parent / Guardian" value={f.parentId} onChange={e=>s("parentId",e.target.value)}
@@ -7033,8 +7044,8 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
           {type!=="Student"&&<Inp label="Email*" value={f.email} onChange={e=>s("email",e.target.value)} placeholder="email@example.com" type="email"/>}
           <Inp label="Phone" value={f.phone} onChange={e=>s("phone",e.target.value)} placeholder="03001234567" maxLength={11} style={type==="Student"?{gridColumn:"1/-1"}:undefined}/>
           {type==="Student"&&<>
-            <ClassPicker classes={schoolClasses} grade={f.grade} section={f.section}
-              onPick={(g,sec)=>setF(x=>({...x,grade:g,section:sec}))} onTypeAgain={s}/>
+            <ClassPicker classes={schoolClasses} grade={f.grade} section={f.section} branchId={f.branchId}
+              onPick={(g,sec,b)=>setF(x=>({...x,grade:g,section:sec,branchId:b??x.branchId}))} onTypeAgain={s}/>
             <Inp label="Roll No.*" value={f.roll} onChange={e=>s("roll",e.target.value)} placeholder="2024-001" style={{gridColumn:"1/-1"}}/>
             {/* Siblings share a guardian. Leaving this blank is normal — a
                 guardian created later can pick the child up then. */}
