@@ -169,6 +169,62 @@ export const getTimetable = asyncHandler(async (req, res) => {
 });
 
 /** POST /api/timetable */
+/**
+ * A period has to describe a lesson that could actually happen.
+ *
+ * Three that could not, all accepted before: a period running 11:00 to 09:00,
+ * printed backwards on every timetable; a Grade 10 subject put in a Grade 9
+ * class, which no child in the room is enrolled in and none can be marked for;
+ * and a period for "Grade 99 Z", a class the school does not run, which lands
+ * on no class page and no register.
+ */
+const assertSlotMakesSense = async (data, instituteId) => {
+  if (data.startTime && data.endTime && data.endTime <= data.startTime) {
+    throw ApiError.badRequest(
+      `A period cannot end at ${data.endTime} when it starts at ${data.startTime}.`
+    );
+  }
+
+  if (data.grade && data.section) {
+    const cls = await prisma.academicClass.findFirst({
+      where: { instituteId, name: data.grade, section: data.section },
+      select: { id: true, isArchived: true },
+    });
+    if (!cls) {
+      throw ApiError.badRequest(
+        `${data.grade} ${data.section} is not one of the school's classes. ` +
+          `Add the class first, and its timetable will have somewhere to show.`
+      );
+    }
+    if (cls.isArchived) {
+      throw ApiError.badRequest(
+        `${data.grade} ${data.section} is archived, so its timetable is not running. ` +
+          `Restore the class first.`
+      );
+    }
+  }
+};
+
+/** A teacher cannot be in two rooms at once. */
+const assertTeacherIsFree = async (data, instituteId, exceptSlotId = null) => {
+  if (!data.teacherId) return;
+  const clash = await prisma.timetableSlot.findFirst({
+    where: {
+      instituteId,
+      teacherId: data.teacherId,
+      dayOfWeek: data.dayOfWeek,
+      period: data.period,
+      ...(exceptSlotId && { id: { not: exceptSlotId } }),
+    },
+    include: { subject: { select: { name: true } } },
+  });
+  if (clash) {
+    throw ApiError.conflict(
+      `That teacher already has ${clash.subject.name} with ${clash.grade}-${clash.section} in period ${data.period} on ${DAYS[data.dayOfWeek]}`
+    );
+  }
+};
+
 export const createSlot = asyncHandler(async (req, res) => {
   const { instituteId: _ignored, ...data } = req.body;
 
@@ -177,23 +233,18 @@ export const createSlot = asyncHandler(async (req, res) => {
   });
   if (!subject) throw ApiError.badRequest("Subject does not belong to this institute");
 
-  // A teacher cannot be in two rooms at once.
-  if (data.teacherId) {
-    const clash = await prisma.timetableSlot.findFirst({
-      where: {
-        instituteId: req.instituteId,
-        teacherId: data.teacherId,
-        dayOfWeek: data.dayOfWeek,
-        period: data.period,
-      },
-      include: { subject: { select: { name: true } } },
-    });
-    if (clash) {
-      throw ApiError.conflict(
-        `That teacher already has ${clash.subject.name} with ${clash.grade}-${clash.section} in period ${data.period} on ${DAYS[data.dayOfWeek]}`
-      );
-    }
+  // A subject is taught to its own grade. One shared across the school
+  // (grade null) belongs in any class.
+  if (subject.grade && data.grade && subject.grade !== data.grade) {
+    throw ApiError.badRequest(
+      `${subject.name} is a ${subject.grade} subject, and this period is for ${data.grade}. ` +
+        `Nobody in the room is taking it.`
+    );
   }
+
+  await assertSlotMakesSense(data, req.instituteId);
+
+  await assertTeacherIsFree(data, req.instituteId);
 
   const slot = await prisma.timetableSlot.create({
     data: { ...data, instituteId: req.instituteId, teacherId: data.teacherId ?? subject.teacherId },
@@ -212,6 +263,27 @@ export const updateSlot = asyncHandler(async (req, res) => {
   if (!existing) throw ApiError.notFound("Timetable slot not found");
 
   const { instituteId: _ignored, ...data } = req.body;
+
+  // Editing had no rules at all, so every one of them — the teacher clash
+  // included — could be walked around by saving a sound period and then
+  // changing it. They run here against what the period would become.
+  const next = { ...existing, ...data };
+
+  if (next.subjectId) {
+    const subject = await prisma.subject.findFirst({
+      where: { id: next.subjectId, instituteId: existing.instituteId },
+    });
+    if (!subject) throw ApiError.badRequest("Subject does not belong to this institute");
+    if (subject.grade && next.grade && subject.grade !== next.grade) {
+      throw ApiError.badRequest(
+        `${subject.name} is a ${subject.grade} subject, and this period is for ${next.grade}. ` +
+          `Nobody in the room is taking it.`
+      );
+    }
+  }
+
+  await assertSlotMakesSense(next, existing.instituteId);
+  await assertTeacherIsFree(next, existing.instituteId, existing.id);
 
   const slot = await prisma.timetableSlot.update({
     where: { id: existing.id },
