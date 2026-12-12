@@ -263,6 +263,17 @@ ok("the picker is not frozen on first render",
   src.includes("const typing=choice??(!named||(Boolean(grade)&&!match));"),
   "deriving it is what makes it notice the classes loading");
 
+/**
+ * And a new class lands in the year the school says it is running.
+ * `currentAcademicYear()` turns over in August, which is a Northern-
+ * hemisphere guess; a Pakistani school on April-March is in "2026-27" in May
+ * while the guess says "2025-26". A class created on that default would hold
+ * no roster at all.
+ */
+ok("the class form asks the school which year it is in",
+  src.includes("const runningYear=useCurrentYear();"),
+  "it is back to guessing the year from the calendar");
+
 console.log("\n=== controls a finger has to reach ===");
 
 /**

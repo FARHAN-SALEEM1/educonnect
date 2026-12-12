@@ -705,6 +705,28 @@ const useSubjects=(nonce=0)=>{
  * Empty for a school that has not named any, which is why every caller still
  * offers the grade and section as text.
  */
+/**
+ * The year the school says it is running.
+ *
+ * `currentAcademicYear()` below guesses from the calendar, turning over in
+ * August — a Northern-hemisphere assumption. Pakistani schools commonly run
+ * April to March, which the signup wizard asks about and stores, so in May a
+ * guess says "2025-26" while the school is in "2026-27". A class created on
+ * that default lands in a year the school is not running, and with one row
+ * per grade/section holding the roster, it would hold nothing.
+ */
+const useCurrentYear=()=>{
+  const[year,setYear]=useState(null);
+  useEffect(()=>{
+    let cancelled=false;
+    api.institutes.session()
+      .then(s=>{if(!cancelled&&s?.current?.name)setYear(s.current.name);})
+      .catch(()=>{/* the calendar guess still fills the box */});
+    return()=>{cancelled=true;};
+  },[]);
+  return year;
+};
+
 const useClasses=(nonce=0)=>{
   const[classes,setClasses]=useState([]);
   useEffect(()=>{
@@ -4609,6 +4631,7 @@ const AdminClassesTab=({teachers,students,onChanged})=>{
 
 /** Create or edit a class. */
 const ClassModal=({cls,teachers,years,onClose,onSaved})=>{
+  const runningYear=useCurrentYear();
   const[f,setF]=useState({
     name:cls?.name??"",
     section:cls?.section??"",
@@ -4618,6 +4641,14 @@ const ClassModal=({cls,teachers,years,onClose,onSaved})=>{
     classTeacherId:cls?.classTeacherId??"",
     description:cls?.description??"",
   });
+
+  // The session answers after the first render, and only fills a box the
+  // person has not touched — editing an existing class never moves its year.
+  const[yearTouched,setYearTouched]=useState(false);
+  useEffect(()=>{
+    if(cls||yearTouched||!runningYear)return;
+    setF(x=>({...x,academicYear:runningYear}));
+  },[runningYear,cls,yearTouched]);
   const s=(k,v)=>setF(x=>({...x,[k]:v}));
   const[saving,setSaving]=useState(false);
   const[err,setErr]=useState("");
@@ -4649,7 +4680,7 @@ const ClassModal=({cls,teachers,years,onClose,onSaved})=>{
       </div>
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
         <Inp label="Class Code*" value={f.code} onChange={e=>s("code",e.target.value)} placeholder="LB3-101, 8A"/>
-        <Inp label="Academic Year*" value={f.academicYear} onChange={e=>s("academicYear",e.target.value)} placeholder="2026-27"/>
+        <Inp label="Academic Year*" value={f.academicYear} onChange={e=>{setYearTouched(true);s("academicYear",e.target.value);}} placeholder="2026-27"/>
       </div>
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
         <Inp label="Room" value={f.room} onChange={e=>s("room",e.target.value)} placeholder="Lab 101"/>
