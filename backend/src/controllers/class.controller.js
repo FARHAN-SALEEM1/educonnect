@@ -158,14 +158,53 @@ export const updateClass = asyncHandler(async (req, res) => {
 
   if (req.body.classTeacherId) await assertTeacher(req.body.classTeacherId, existing.instituteId);
 
-  const cls = await prisma.academicClass.update({
-    where: { id: existing.id },
-    data: req.body,
-    include: CLASS_INCLUDE,
+  /**
+   * Renaming a class takes its class with it.
+   *
+   * A class holds no student rows: its roster is everyone whose grade and
+   * section match its name and section. So changing either on the class alone
+   * left every student behind under the old pair — the class emptied itself,
+   * and thirty children ended up in a grade/section no class answers to,
+   * invisible on the Classes screen and attached to no timetable.
+   *
+   * The register, the gradebook and the parent timetable all read that same
+   * pair, so the rename has to carry the students and the timetable with it
+   * or it is not a rename, it is a disappearance.
+   */
+  const moving =
+    (req.body.name !== undefined && req.body.name !== existing.name) ||
+    (req.body.section !== undefined && req.body.section !== existing.section);
+
+  const [cls, movedStudents, movedSlots] = await prisma.$transaction(async (tx) => {
+    const updated = await tx.academicClass.update({
+      where: { id: existing.id },
+      data: req.body,
+      include: CLASS_INCLUDE,
+    });
+
+    if (!moving) return [updated, 0, 0];
+
+    const was = { instituteId: existing.instituteId, grade: existing.name, section: existing.section };
+    const now = { grade: updated.name, section: updated.section };
+
+    const students = await tx.student.updateMany({ where: was, data: now });
+    const slots = await tx.timetableSlot.updateMany({ where: was, data: now });
+    return [updated, students.count, slots.count];
   });
 
-  audit(req, { action: "class.update", entity: "AcademicClass", entityId: cls.id });
-  return ok(res, await withCounts(cls), "Class updated");
+  audit(req, {
+    action: "class.update",
+    entity: "AcademicClass",
+    entityId: cls.id,
+    ...(moving && { meta: { renamedFrom: `${existing.name} ${existing.section}`, movedStudents, movedSlots } }),
+  });
+  return ok(
+    res,
+    await withCounts(cls),
+    moving && movedStudents
+      ? `Class updated — ${plural(movedStudents, "student")} moved with it`
+      : "Class updated"
+  );
 });
 
 /**
@@ -182,6 +221,35 @@ export const archiveClass = asyncHandler(async (req, res) => {
   if (!existing) throw ApiError.notFound("Class not found");
 
   const archive = req.body?.isArchived !== false;
+
+  /**
+   * A class with children still in it is not finished.
+   *
+   * Archiving hides the class but leaves every student carrying its
+   * grade/section, so they end up in a class the admin can no longer see —
+   * still on the roll, still marked present, and absent from the one screen
+   * that lists classes. A class empties itself when its year is promoted out
+   * of it, which is when archiving is the right thing to do.
+   *
+   * A graduated student has left the school, so they do not hold a class open.
+   * Restoring is never blocked.
+   */
+  if (archive) {
+    const inIt = await prisma.student.count({
+      where: {
+        instituteId: existing.instituteId,
+        grade: existing.name,
+        section: existing.section,
+        status: { not: "GRADUATED" },
+      },
+    });
+    if (inIt) {
+      throw ApiError.badRequest(
+        `${existing.name} ${existing.section} still has ${plural(inIt, "student")} in it. ` +
+          `Promote them into next year, or move them to another class, and it will archive cleanly.`
+      );
+    }
+  }
 
   const cls = await prisma.academicClass.update({
     where: { id: existing.id },

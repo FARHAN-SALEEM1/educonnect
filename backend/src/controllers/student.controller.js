@@ -1494,7 +1494,69 @@ export const promoteStudents = asyncHandler(async (req, res) => {
    * new grade, some in the old, and a promotion log that matches neither — is
    * far worse than a failed promotion.
    */
+  /**
+   * The class they are being promoted into, created if the school has not
+   * made it yet.
+   *
+   * A class carries no student rows — its roster is everyone whose
+   * grade/section match its name/section — so promoting thirty students into
+   * "Grade 10 A" when no such class exists leaves them in a grade nothing
+   * answers to: absent from the Classes screen, with no timetable to hang on
+   * and no class teacher. The promotion looked like it worked, and the gap
+   * only showed up later as children who belonged to no class.
+   *
+   * Only for a promotion. A graduating class moves into nothing, and a
+   * retained one stays where it already is.
+   */
+  const ensureDestinationClass = async (tx) => {
+    if (outcome !== "PROMOTED") return null;
+
+    const already = await tx.academicClass.findFirst({
+      where: {
+        instituteId: institute.id,
+        academicYear: toSession,
+        name: toGrade,
+        section: toSection,
+      },
+    });
+    if (already) return already;
+
+    /**
+     * A code the school would plausibly have typed: the number in the grade
+     * if there is one, else the grade itself, then the section. Suffixed only
+     * if that collides with a code already used in this year.
+     */
+    const digits = String(toGrade).match(/\d+/);
+    const base = (
+      (digits ? digits[0] : String(toGrade).replace(/[^A-Za-z0-9]/g, "").slice(0, 6)) +
+      String(toSection).replace(/[^A-Za-z0-9]/g, "")
+    ).toUpperCase();
+
+    let code = base;
+    for (let n = 2; n < 50; n++) {
+      const taken = await tx.academicClass.findFirst({
+        where: { instituteId: institute.id, academicYear: toSession, code },
+        select: { id: true },
+      });
+      if (!taken) break;
+      code = `${base}-${n}`;
+    }
+
+    return tx.academicClass.create({
+      data: {
+        instituteId: institute.id,
+        name: toGrade,
+        section: toSection,
+        code,
+        academicYear: toSession,
+      },
+    });
+  };
+
+  let createdClass = null;
   await prisma.$transaction(async (tx) => {
+    createdClass = await ensureDestinationClass(tx);
+
     for (const s of students) {
       await tx.studentPromotion.create({
         data: {
