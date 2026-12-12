@@ -30,6 +30,8 @@ import { prismaRaw } from "../src/config/prisma.js";
 const stamp = Date.now();
 const PASSWORD = "ClassLife123";
 const YEAR = "2026-27";
+/** A campus code has to stay short — it sits beside every roll number. */
+const tail = String(stamp).slice(-5);
 
 const login = async (email, password = PASSWORD) => {
   const res = await request(app).post("/api/auth/login").send({ email, password });
@@ -411,6 +413,77 @@ describe("a class teacher who leaves", () => {
     const cls = (await makeClass("Grade 21", "A", "21A")).body.data.id;
     const res = await as(admin).patch(`/api/classes/${cls}`).send({ classTeacherId: outsider.id });
 
+    expect(res.status).toBe(400);
+  });
+});
+
+/**
+ * A grade and a section name one class *at one campus*.
+ *
+ * A school running Gulberg and DHA runs a Grade 8 A at each. Before the class
+ * carried a campus, the second was refused as a duplicate, and the first one
+ * silently listed both campuses' children on one roster — so neither campus
+ * could see its own class.
+ */
+describe("a school with more than one campus", () => {
+  let gulberg, dha, atGulberg, atDha;
+
+  it("built its campuses", async () => {
+    if (skip()) return;
+    gulberg = (await as(admin).post("/api/branches").send({ name: "Gulberg Campus", code: `G${tail}`, isMain: true })).body.data;
+    dha = (await as(admin).post("/api/branches").send({ name: "DHA Campus", code: `D${tail}` })).body.data;
+    expect(gulberg?.id).toBeTruthy();
+    expect(dha?.id).toBeTruthy();
+  });
+
+  it("lets each campus run its own Grade 8 A", async () => {
+    if (skip()) return;
+    atGulberg = await as(admin).post("/api/classes")
+      .send({ name: "Grade 8", section: "A", code: `8A-GLB-${stamp}`, academicYear: YEAR, branchId: gulberg.id });
+    atDha = await as(admin).post("/api/classes")
+      .send({ name: "Grade 8", section: "A", code: `8A-DHA-${stamp}`, academicYear: YEAR, branchId: dha.id });
+
+    expect(atGulberg.status).toBe(201);
+    expect(atDha.status, "the second campus could not open the same grade").toBe(201);
+  });
+
+  it("still refuses a second Grade 8 A at the same campus", async () => {
+    if (skip()) return;
+    const again = await as(admin).post("/api/classes")
+      .send({ name: "Grade 8", section: "A", code: `8A-X-${stamp}`, academicYear: YEAR, branchId: gulberg.id });
+    expect(again.status).toBe(409);
+  });
+
+  it("gives each campus only its own children", async () => {
+    if (skip()) return;
+    await as(admin).post("/api/students")
+      .send({ name: "Gulberg Child", grade: "Grade 8", section: "A", rollNo: `GC-${stamp}`, branchId: gulberg.id });
+    await as(admin).post("/api/students")
+      .send({ name: "DHA Child", grade: "Grade 8", section: "A", rollNo: `DC-${stamp}`, branchId: dha.id });
+
+    expect((await rosterOf(atGulberg.body.data.id)).map((s) => s.name)).toEqual(["Gulberg Child"]);
+    expect((await rosterOf(atDha.body.data.id)).map((s) => s.name)).toEqual(["DHA Child"]);
+  });
+
+  it("counts each campus class once on the list", async () => {
+    if (skip()) return;
+    // By name, so it survives the session the promotion test rolls over.
+    const list = (await as(admin).get(`/api/classes?academicYear=${YEAR}`)).body.data
+      .filter((c) => c.name === "Grade 8" && c.section === "A");
+    expect(list).toHaveLength(2);
+    expect(list.every((c) => c.studentCount === 1), "a campus class counted the other campus too").toBe(true);
+    expect(list.every((c) => c.holdsTheRoster)).toBe(true);
+  });
+
+  it("refuses a campus that belongs to another school", async () => {
+    if (skip()) return;
+    const outsider = await prismaRaw.branch.findFirst({
+      where: { instituteId: { not: instId }, deletedAt: null },
+      select: { id: true },
+    });
+    if (!outsider) return;
+    const res = await as(admin).post("/api/classes")
+      .send({ name: "Grade 7", section: "A", code: `7A-X-${stamp}`, academicYear: YEAR, branchId: outsider.id });
     expect(res.status).toBe(400);
   });
 });

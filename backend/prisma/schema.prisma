@@ -712,19 +712,27 @@ model AcademicClass {
   description    String?
   isArchived     Boolean  @default(false)
   classTeacherId String?
+  /// The campus this class sits at. Null for a school with one site, which
+  /// is most of them — and for every class made before campuses existed.
+  branchId       String?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
   institute      Institute       @relation(fields: [instituteId], references: [id], onDelete: Cascade)
   classTeacher   Teacher?        @relation(fields: [classTeacherId], references: [id], onDelete: SetNull)
+  branch         Branch?         @relation(fields: [branchId], references: [id], onDelete: SetNull)
   timetableSlots TimetableSlot[]
 
   // A code identifies one class within a year; the same code may be reused in
   // a later year, which is how schools actually work.
   @@unique([instituteId, academicYear, code])
-  @@unique([instituteId, academicYear, name, section])
+  /// A grade and section identify one class *at one campus*: Gulberg and DHA
+  /// may each run a Grade 8 A, and before this the second was refused as a
+  /// duplicate while the first quietly held both campuses' children.
+  @@unique([instituteId, academicYear, branchId, name, section])
   @@index([instituteId, isArchived])
   @@index([classTeacherId])
+  @@index([branchId])
   @@map("academic_classes")
 }
 
@@ -930,9 +938,10 @@ model Branch {
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
-  institute Institute @relation(fields: [instituteId], references: [id], onDelete: Cascade)
+  institute Institute       @relation(fields: [instituteId], references: [id], onDelete: Cascade)
   students  Student[]
   teachers  Teacher[]
+  classes   AcademicClass[]
 
   @@unique([instituteId, code])
   @@index([instituteId])

@@ -141,6 +141,8 @@ export const createClassSchema = z.object({
   room: z.string().trim().max(40).optional().nullable(),
   description: z.string().trim().max(300).optional().nullable(),
   classTeacherId: z.string().optional().nullable(),
+  /** The campus it sits at, for a school that runs more than one. */
+  branchId: z.string().optional().nullable(),
   isArchived: z.boolean().optional(),
 });
 

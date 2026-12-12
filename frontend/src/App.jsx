@@ -727,6 +727,19 @@ const useCurrentYear=()=>{
   return year;
 };
 
+/** The campuses a school runs. Empty for the single-site schools, which is most. */
+const useBranches=()=>{
+  const[branches,setBranches]=useState([]);
+  useEffect(()=>{
+    let cancelled=false;
+    api.branches.list()
+      .then(r=>{if(!cancelled)setBranches(Array.isArray(r)?r:(r?.data??[]));})
+      .catch(()=>{/* a school with no campuses never sees the field */});
+    return()=>{cancelled=true;};
+  },[]);
+  return branches;
+};
+
 const useClasses=(nonce=0)=>{
   const[classes,setClasses]=useState([]);
   useEffect(()=>{
@@ -4632,6 +4645,7 @@ const AdminClassesTab=({teachers,students,onChanged})=>{
 /** Create or edit a class. */
 const ClassModal=({cls,teachers,years,onClose,onSaved})=>{
   const runningYear=useCurrentYear();
+  const branches=useBranches();
   const[f,setF]=useState({
     name:cls?.name??"",
     section:cls?.section??"",
@@ -4639,6 +4653,7 @@ const ClassModal=({cls,teachers,years,onClose,onSaved})=>{
     academicYear:cls?.academicYear??years?.[0]??currentAcademicYear(),
     room:cls?.room??"",
     classTeacherId:cls?.classTeacherId??"",
+    branchId:cls?.branchId??"",
     description:cls?.description??"",
   });
 
@@ -4664,6 +4679,7 @@ const ClassModal=({cls,teachers,years,onClose,onSaved})=>{
         room:f.room.trim()||null,
         description:f.description.trim()||null,
         classTeacherId:f.classTeacherId||null,
+        branchId:f.branchId||null,
       };
       if(cls) await api.classes.update(cls.id,payload);
       else await api.classes.create(payload);
@@ -4681,6 +4697,16 @@ const ClassModal=({cls,teachers,years,onClose,onSaved})=>{
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
         <Inp label="Class Code*" value={f.code} onChange={e=>s("code",e.target.value)} placeholder="LB3-101, 8A"/>
         <Inp label="Academic Year*" value={f.academicYear} onChange={e=>{setYearTouched(true);s("academicYear",e.target.value);}} placeholder="2026-27"/>
+        {/*
+          Which building this class sits in. A grade and section identify one
+          class at one campus, so Gulberg and DHA may each run a Grade 8 A and
+          each roster holds only its own children. Hidden for the single-site
+          schools, which is most of them.
+        */}
+        {branches.length>0&&(
+          <Sel label="Campus" value={f.branchId} onChange={e=>s("branchId",e.target.value)}
+            options={[{v:"",l:"— the whole school —"},...branches.map(b=>({v:b.id,l:b.name}))]}/>
+        )}
       </div>
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
         <Inp label="Room" value={f.room} onChange={e=>s("room",e.target.value)} placeholder="Lab 101"/>

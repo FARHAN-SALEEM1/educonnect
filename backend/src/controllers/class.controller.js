@@ -4,6 +4,7 @@ import { asyncHandler } from "../utils/asyncHandler.js";
 import { created, ok } from "../utils/response.js";
 import { audit } from "../utils/audit.js";
 import { count as plural } from "../utils/plural.js";
+import { assertBranchInInstitute } from "../utils/access.js";
 
 /**
  * Academic classes — the school's own class/section structure.
@@ -17,6 +18,7 @@ import { count as plural } from "../utils/plural.js";
 
 const CLASS_INCLUDE = {
   classTeacher: { select: { id: true, name: true, code: true } },
+  branch: { select: { id: true, name: true, code: true } },
 };
 
 /**
@@ -60,12 +62,12 @@ const ownersOf = async (instituteId, liveYear) => {
 
   const all = await prisma.academicClass.findMany({
     where: { instituteId },
-    select: { id: true, name: true, section: true, academicYear: true },
+    select: { id: true, name: true, section: true, academicYear: true, branchId: true },
   });
 
   const best = new Map();
   for (const c of all) {
-    const key = `${c.name}|${c.section}`;
+    const key = `${c.name}|${c.section}|${c.branchId ?? ""}`;
     const held = best.get(key);
     if (!held) {
       best.set(key, c);
@@ -84,12 +86,18 @@ const ownersOf = async (instituteId, liveYear) => {
 const withCounts = async (cls, owners) => {
   const owns = !owners || owners.has(cls.id);
 
+  // A campus class holds only that campus's children; a class with no
+  // campus holds everyone in the grade, which is what a single-site
+  // school has always had.
+  const rosterWhere = {
+    instituteId: cls.instituteId,
+    grade: cls.name,
+    section: cls.section,
+    ...(cls.branchId && { branchId: cls.branchId }),
+  };
+
   const [students, subjects, slots] = await Promise.all([
-    owns
-      ? prisma.student.count({
-          where: { instituteId: cls.instituteId, grade: cls.name, section: cls.section },
-        })
-      : 0,
+    owns ? prisma.student.count({ where: rosterWhere }) : 0,
     prisma.subject.count({
       where: { instituteId: cls.instituteId, OR: [{ grade: cls.name }, { grade: null }] },
     }),
@@ -160,7 +168,12 @@ export const getClass = asyncHandler(async (req, res) => {
   const owners = await ownersOf(cls.instituteId, await liveYearFor(cls.instituteId));
   // Only the row that holds the roster lists anybody.
   const students = owners.has(cls.id) ? await prisma.student.findMany({
-    where: { instituteId: cls.instituteId, grade: cls.name, section: cls.section },
+    where: {
+      instituteId: cls.instituteId,
+      grade: cls.name,
+      section: cls.section,
+      ...(cls.branchId && { branchId: cls.branchId }),
+    },
     select: { id: true, name: true, rollNo: true, code: true, status: true },
     orderBy: { rollNo: "asc" },
   }) : [];
@@ -186,12 +199,16 @@ export const getClass = asyncHandler(async (req, res) => {
  */
 export const createClass = asyncHandler(async (req, res) => {
   const { name, section, code, academicYear } = req.body;
+  const branchId = req.body.branchId ?? null;
 
+  // A grade and section identify one class *at one campus*, so the pair only
+  // clashes within the same campus — Gulberg and DHA may each run a Grade 8 A.
+  // A code still has to be unique across the school for the year.
   const clash = await prisma.academicClass.findFirst({
     where: {
       instituteId: req.instituteId,
       academicYear,
-      OR: [{ code }, { AND: [{ name }, { section }] }],
+      OR: [{ code }, { AND: [{ name }, { section }, { branchId }] }],
     },
   });
   if (clash) {
@@ -203,6 +220,7 @@ export const createClass = asyncHandler(async (req, res) => {
   }
 
   if (req.body.classTeacherId) await assertTeacher(req.body.classTeacherId, req.instituteId);
+  await assertBranchInInstitute(branchId, req.instituteId);
 
   const cls = await prisma.academicClass.create({
     data: { ...req.body, instituteId: req.instituteId },
@@ -226,7 +244,10 @@ export const updateClass = asyncHandler(async (req, res) => {
       instituteId: existing.instituteId,
       academicYear: next.academicYear,
       id: { not: existing.id },
-      OR: [{ code: next.code }, { AND: [{ name: next.name }, { section: next.section }] }],
+      OR: [
+        { code: next.code },
+        { AND: [{ name: next.name }, { section: next.section }, { branchId: next.branchId ?? null }] },
+      ],
     },
   });
   if (clash) {
@@ -236,6 +257,7 @@ export const updateClass = asyncHandler(async (req, res) => {
   }
 
   if (req.body.classTeacherId) await assertTeacher(req.body.classTeacherId, existing.instituteId);
+  if (req.body.branchId !== undefined) await assertBranchInInstitute(req.body.branchId, existing.instituteId);
 
   /**
    * Renaming a class takes its class with it.
