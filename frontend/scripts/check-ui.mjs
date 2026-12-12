@@ -241,6 +241,28 @@ ok(
     : `${decorative.filter((b) => !b.includes('pointerEvents:"none"')).length} of ${decorative.length} would swallow a click`
 );
 
+console.log(String.fromCharCode(10) + "=== a child is put in a class that exists ===");
+
+/**
+ * A class finds its roster by matching its name and section against the
+ * student's grade and section, so typing "10" into a school that runs a
+ * "Grade 10 / A" makes a child who belongs to no class — absent from the
+ * Classes screen, from the register that class takes, and from the timetable
+ * their parents read. Both student modals offer the school's own classes.
+ */
+ok("admitting and editing a student go through ClassPicker",
+  (src.match(/<ClassPicker /g) || []).length === 2,
+  "one of the two student modals is back to free-text grade and section");
+
+/**
+ * And the picker decides on every render. Seeding it into state picked its
+ * answer before the classes had arrived, so a school with classes was still
+ * shown two text boxes and nothing re-asked when the list came back.
+ */
+ok("the picker is not frozen on first render",
+  src.includes("const typing=choice??(!named||(Boolean(grade)&&!match));"),
+  "deriving it is what makes it notice the classes loading");
+
 console.log("\n=== controls a finger has to reach ===");
 
 /**

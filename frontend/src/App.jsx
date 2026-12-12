@@ -699,6 +699,80 @@ const useSubjects=(nonce=0)=>{
   return subjects;
 };
 
+/**
+ * The school's own classes, for the screens that put a child in one.
+ *
+ * Empty for a school that has not named any, which is why every caller still
+ * offers the grade and section as text.
+ */
+const useClasses=(nonce=0)=>{
+  const[classes,setClasses]=useState([]);
+  useEffect(()=>{
+    let cancelled=false;
+    api.classes.list()
+      .then(r=>{if(!cancelled)setClasses((Array.isArray(r)?r:(r?.data??[])).filter(c=>!c.isArchived));})
+      .catch(()=>{/* an empty list still lets a grade be typed in */});
+    return()=>{cancelled=true;};
+  },[nonce]);
+  return classes;
+};
+
+/**
+ * Pick the class a child is in, rather than spelling it again.
+ *
+ * A class finds its roster by matching its name and section against the
+ * student's grade and section, so a school that has set up "Grade 10 / A"
+ * and then types "10" here has made a child who belongs to no class: absent
+ * from the Classes screen, from the register that class takes, and from the
+ * timetable their parents read. Nothing on either screen says so, because
+ * from each side the data looks complete.
+ *
+ * Typing is still allowed — a school adds its first students before it has
+ * named a single class, and some admit a child mid-year into a class they
+ * have not made yet. It is just no longer the only option.
+ */
+const ClassPicker=({classes,grade,section,onPick,onTypeAgain})=>{
+  const named=classes.length>0;
+  const match=classes.find(c=>c.name===grade&&c.section===section);
+  /**
+   * Derived, not frozen. Seeding this into state picked its answer on the
+   * first render — before the classes had arrived — so a school with classes
+   * was still shown two text boxes, and nothing re-asked once the list came
+   * back. `choice` holds only what the person deliberately switched to.
+   */
+  const[choice,setChoice]=useState(null);
+  const typing=choice??(!named||(Boolean(grade)&&!match));
+
+  if(!named||typing){
+    return(
+      <>
+        <Inp label="Grade*" value={grade} onChange={e=>onTypeAgain("grade",e.target.value)} placeholder="Grade 8"/>
+        <Inp label="Section*" value={section} onChange={e=>onTypeAgain("section",e.target.value)} placeholder="A"/>
+        {named&&(
+          <div style={{gridColumn:"1/-1",marginTop:-6,marginBottom:6}}>
+            <span onClick={()=>setChoice(false)} style={{fontSize:11.5,color:T.forest,cursor:"pointer",fontWeight:600}}>
+              ← Choose one of the school&rsquo;s classes instead
+            </span>
+          </div>
+        )}
+      </>
+    );
+  }
+
+  return(
+    <div style={{gridColumn:"1/-1"}}>
+      <Sel label="Class*" value={match?`${match.name}|${match.section}`:""}
+        onChange={e=>{const[n,s]=e.target.value.split("|");onPick(n??"",s??"");}}
+        options={[{v:"",l:"— choose a class —"},...classes.map(c=>({v:`${c.name}|${c.section}`,l:`${c.name} ${c.section}`}))]}/>
+      <div style={{marginTop:-8,marginBottom:10}}>
+        <span onClick={()=>setChoice(true)} style={{fontSize:11.5,color:T.muted,cursor:"pointer"}}>
+          Not listed? Type the grade and section
+        </span>
+      </div>
+    </div>
+  );
+};
+
 /** "Mathematics · Grade 8" — a subject is per grade, so the grade is part of its name. */
 const subjectLabel=(s)=>s.grade?`${s.name} · ${s.grade}`:s.name;
 
@@ -6301,6 +6375,7 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
      * along.
      */
     const schoolSubjects=useSubjects();
+    const schoolClasses=useClasses();
     const[subjectIds,setSubjectIds]=useState(()=>(record.subjects??[]).map(x=>x.id).filter(Boolean));
     const[childIds,setChildIds]=useState(()=>record.studentIds??[]);
 
@@ -6335,8 +6410,8 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
           {type!=="Student"&&<Inp label="Email*" value={f.email} onChange={e=>s("email",e.target.value)} type="email"/>}
           <Inp label="Phone" value={f.phone} onChange={e=>s("phone",e.target.value)} placeholder="03001234567" maxLength={11}/>
           {type==="Student"&&<>
-            <Inp label="Grade*" value={f.grade} onChange={e=>s("grade",e.target.value)}/>
-            <Inp label="Section*" value={f.section} onChange={e=>s("section",e.target.value)}/>
+            <ClassPicker classes={schoolClasses} grade={f.grade} section={f.section}
+              onPick={(g,sec)=>setF(x=>({...x,grade:g,section:sec}))} onTypeAgain={s}/>
             <Inp label="Roll No.*" value={f.roll} onChange={e=>s("roll",e.target.value)} style={{gridColumn:"1/-1"}}/>
             <div style={{gridColumn:"1/-1"}}>
               <Sel label="Parent / Guardian" value={f.parentId} onChange={e=>s("parentId",e.target.value)}
@@ -6817,6 +6892,7 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
     const[subjectIds,setSubjectIds]=useState([]);
     const[childIds,setChildIds]=useState([]);
     const schoolSubjects=useSubjects();
+    const schoolClasses=useClasses();
     const[saving,setSaving]=useState(false);
     const[err,setErr]=useState("");
 
@@ -6900,8 +6976,8 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
           {type!=="Student"&&<Inp label="Email*" value={f.email} onChange={e=>s("email",e.target.value)} placeholder="email@example.com" type="email"/>}
           <Inp label="Phone" value={f.phone} onChange={e=>s("phone",e.target.value)} placeholder="03001234567" maxLength={11} style={type==="Student"?{gridColumn:"1/-1"}:undefined}/>
           {type==="Student"&&<>
-            <Inp label="Grade*" value={f.grade} onChange={e=>s("grade",e.target.value)} placeholder="Grade 8"/>
-            <Inp label="Section" value={f.section} onChange={e=>s("section",e.target.value)} placeholder="A"/>
+            <ClassPicker classes={schoolClasses} grade={f.grade} section={f.section}
+              onPick={(g,sec)=>setF(x=>({...x,grade:g,section:sec}))} onTypeAgain={s}/>
             <Inp label="Roll No.*" value={f.roll} onChange={e=>s("roll",e.target.value)} placeholder="2024-001" style={{gridColumn:"1/-1"}}/>
             {/* Siblings share a guardian. Leaving this blank is normal — a
                 guardian created later can pick the child up then. */}
