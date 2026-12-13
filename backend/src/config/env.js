@@ -171,7 +171,13 @@ export const env = {
     refreshExpires: process.env.JWT_REFRESH_EXPIRES || "7d",
   },
 
-  bcryptRounds: num(process.env.BCRYPT_ROUNDS, 10),
+  /**
+   * Password hashing cost. Twelve rounds is the figure the project documents
+   * and roughly a quarter of a second per login on a small server, which a
+   * person does not notice and a password guesser does. Old hashes carry
+   * their own cost inside them, so raising this never locks anybody out.
+   */
+  bcryptRounds: num(process.env.BCRYPT_ROUNDS, 12),
 
   corsOrigins: (process.env.CORS_ORIGIN || "http://localhost:5173")
     .split(",")
