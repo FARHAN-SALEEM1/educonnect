@@ -4503,6 +4503,21 @@ const SuperAdmin=({user,db,setDb,onLogout,onReload})=>{
 const DAY_NAMES=["","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"];
 
 /** "2026-27" for the school year the given date falls in (August start). */
+/**
+ * "Grade 9" → "Grade 10". The class a year is promoted into.
+ *
+ * Only the number moves, so "Class 4-B" becomes "Class 5-B" and the school's
+ * own wording is kept. A grade with no number — Nursery, Prep, KG — has no
+ * next one that can be guessed, and returns null so the box stays empty for
+ * the head teacher to fill.
+ */
+const nextGradeAfter=(grade)=>{
+  if(!grade)return null;
+  const m=String(grade).match(/\d+/);
+  if(!m)return null;
+  return grade.slice(0,m.index)+String(Number(m[0])+1)+grade.slice(m.index+m[0].length);
+};
+
 const currentAcademicYear=(d=new Date())=>{
   const start=d.getMonth()>=7?d.getFullYear():d.getFullYear()-1;
   return `${start}-${String((start+1)%100).padStart(2,"0")}`;
@@ -6839,15 +6854,45 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
           <Sel label="Move class" value={`${f.fromGrade}||${f.fromSection}`}
             options={[{v:"||",l:classes.length?"Choose a class…":"No classes with students"},
               ...classes.map(c=>({v:`${c.grade}||${c.section}`,l:`${c.grade} ${c.section} — ${c.students} student${c.students===1?"":"s"}`}))]}
-            onChange={e=>{const[g,sec]=e.target.value.split("||");setF(x=>({...x,fromGrade:g,fromSection:sec}));setPreview(null);}}/>
+            onChange={e=>{
+              const[g,sec]=e.target.value.split("||");
+              /*
+               * Fill the destination in. Promoting Grade 9 A means Grade 10 A,
+               * and the head teacher typing that out for every class is both a
+               * chore and a chance to invent a class nobody meant. Retaining
+               * keeps the same class. A grade with no number in it — Nursery,
+               * Prep, KG — has no next one to guess, so it is left to be typed.
+               */
+              const next=nextGradeAfter(g);
+              setF(x=>({
+                ...x,
+                fromGrade:g,
+                fromSection:sec,
+                toGrade:x.outcome==="RETAINED"?g:(next??""),
+                toSection:sec,
+              }));
+              setPreview(null);
+            }}/>
           <Sel label="Outcome" value={f.outcome}
             options={[{v:"PROMOTED",l:"Promote to next class"},{v:"RETAINED",l:"Retain (repeat the year)"},{v:"GRADUATED",l:"Graduate (leaving school)"}]}
-            onChange={e=>{s("outcome",e.target.value);setPreview(null);}}/>
+            onChange={e=>{
+              const outcome=e.target.value;
+              const next=nextGradeAfter(f.fromGrade);
+              setF(x=>({
+                ...x,
+                outcome,
+                ...(x.fromGrade&&{
+                  toGrade:outcome==="RETAINED"?x.fromGrade:(next??""),
+                  toSection:x.fromSection,
+                }),
+              }));
+              setPreview(null);
+            }}/>
         </div>
 
         {!graduating&&(
           <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
-            <Inp label="Into class" value={f.toGrade} onChange={e=>{s("toGrade",e.target.value);setPreview(null);}} placeholder="Grade 9"/>
+            <Inp label="Into class" value={f.toGrade} onChange={e=>{s("toGrade",e.target.value);setPreview(null);}} placeholder="Grade 10"/>
             <Inp label="Into section" value={f.toSection} onChange={e=>{s("toSection",e.target.value);setPreview(null);}} placeholder="A"/>
           </div>
         )}

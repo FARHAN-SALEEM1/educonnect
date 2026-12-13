@@ -293,6 +293,14 @@ ok("the demo banner asks who is signed in",
   src.includes("{isDemoSession(user)&&("),
   "the banner is back on the build flag, so every school sees it");
 
+/**
+ * And promoting a class fills in where it is going. Typing "Grade 10" for
+ * every class is a chore and a chance to invent a class nobody meant.
+ */
+ok("promoting a class suggests the next one",
+  src.includes("const nextGradeAfter=(grade)=>{")&&src.includes("const next=nextGradeAfter(g);"),
+  "the destination is back to being typed out by hand");
+
 console.log("\n=== controls a finger has to reach ===");
 
 /**
