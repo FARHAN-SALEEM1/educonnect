@@ -663,6 +663,31 @@ export const importStudents = asyncHandler(async (req, res) => {
   const gradeSpellings = spellings(existing.map((s) => s.grade));
   const sectionSpellings = spellings(existing.map((s) => s.section));
 
+  /**
+   * The classes the school runs.
+   *
+   * A class holds no student rows — the class page, the register and the
+   * gradebook all find a child by matching their grade and section to a
+   * class. So a file naming "Grade 99 Z" imported a child who then sat on no
+   * class list and no register, and nothing said so. The single-student form
+   * closes the same hole by offering the school's own classes to pick from.
+   *
+   * A school with no classes yet has nothing to check against, which is how
+   * its very first import still works.
+   */
+  const schoolClasses = await prisma.academicClass.findMany({
+    where: { instituteId, isArchived: false },
+    select: { name: true, section: true },
+  });
+  const classKeys = new Set(schoolClasses.map((c) => `${c.name}|${c.section}`));
+
+  // A spreadsheet types "grade 9" and "a". The single-student form snaps that
+  // to the class's own spelling, so the import does too — otherwise the same
+  // child is admitted one way and refused the other.
+  const classByLower = new Map(
+    schoolClasses.map((c) => [`${c.name.toLowerCase()}|${c.section.toLowerCase()}`, c])
+  );
+
   const valid = [];
   const errors = [];
   const seenRolls = new Set();
@@ -694,6 +719,21 @@ export const importStudents = asyncHandler(async (req, res) => {
       if (problem) problems.push(problem);
     }
 
+    let gradeValue = row.grade?.trim();
+    let sectionValue = row.section?.trim();
+    if (classKeys.size && gradeValue && sectionValue && !classKeys.has(`${gradeValue}|${sectionValue}`)) {
+      const snapped = classByLower.get(`${gradeValue.toLowerCase()}|${sectionValue.toLowerCase()}`);
+      if (snapped) {
+        gradeValue = snapped.name;
+        sectionValue = snapped.section;
+      } else {
+        problems.push(
+          `${gradeValue} ${sectionValue} is not one of the school's classes — ` +
+            `add the class first, or correct this row`
+        );
+      }
+    }
+
     if (row.dob && Number.isNaN(new Date(row.dob).getTime())) {
       problems.push("dob is not a valid date (use YYYY-MM-DD)");
     }
@@ -714,7 +754,14 @@ export const importStudents = asyncHandler(async (req, res) => {
     seenRolls.add(roll);
     // Carry the normalised address forward so the guardian lookup and the
     // record it writes agree with each other and with the rest of the API.
-    valid.push({ ...row, rollNo: roll, guardianEmail: guardianEmail.value, line });
+    valid.push({
+      ...row,
+      rollNo: roll,
+      ...(gradeValue && { grade: gradeValue }),
+      ...(sectionValue && { section: sectionValue }),
+      guardianEmail: guardianEmail.value,
+      line,
+    });
   });
 
   if (errors.length && !partial) {

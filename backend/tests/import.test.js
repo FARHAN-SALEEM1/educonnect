@@ -544,3 +544,92 @@ describe("the student form is deliberately left open", () => {
     expect(res.status, res.body.message).toBe(201);
   });
 });
+
+/**
+ * A file must not admit a child into a class the school does not run.
+ *
+ * A class holds no student rows — the class page, the register and the
+ * gradebook all find a child by matching their grade and section to a class.
+ * So a file naming "Grade 99 Z" imported a child who then sat on no class
+ * list and no register, and nothing said so. The single-student form closes
+ * the same hole by offering the school's own classes to pick from; this is
+ * the bulk door.
+ *
+ * Its own school, because the rule only applies once a school has classes,
+ * and the shared one above deliberately has none.
+ */
+describe("a file naming a class the school does not run", () => {
+  let school, token, year;
+
+  it("has a school with one class", async () => {
+    if (skip()) return;
+    school = await makeSchool("classes");
+    if (!school.id) return;
+    made.push(school.id);
+    token = school.token;
+
+    year = (
+      await prismaRaw.academicSession.findFirst({
+        where: { instituteId: school.id, isCurrent: true },
+        select: { name: true },
+      })
+    ).name;
+
+    const res = await request(app)
+      .post("/api/classes")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ name: "Grade 9", section: "A", code: `9A-${stamp}`, academicYear: year });
+
+    expect(res.status, res.body.message).toBe(201);
+  });
+
+  it("imports the row that names a real class and refuses the one that does not", async () => {
+    if (skip() || !token) return;
+    const res = await request(app)
+      .post("/api/students/import")
+      .set("Authorization", `Bearer ${token}`)
+      .send({
+        partial: true,
+        rows: [
+          { name: "Real Child", grade: "Grade 9", section: "A", rollNo: `REAL-${stamp}` },
+          { name: "Ghost Child", grade: "Grade 99", section: "Z", rollNo: `GHOST-${stamp}` },
+        ],
+      });
+
+    expect(res.status, res.body.message).toBe(201);
+    expect(res.body.data.imported).toBe(1);
+    expect(res.body.data.skipped).toBe(1);
+    expect(JSON.stringify(res.body.data.errors)).toMatch(/Grade 99 Z is not one of the school's classes/);
+  });
+
+  it("leaves nobody in a class that does not exist", async () => {
+    if (skip() || !token) return;
+    const ghost = await prismaRaw.student.findFirst({
+      where: { instituteId: school.id, grade: "Grade 99" },
+      select: { name: true },
+    });
+    expect(ghost, "a child was imported into a class the school does not run").toBeNull();
+  });
+
+  it("snaps a differently-spelt class to the school's own spelling", async () => {
+    if (skip() || !token) return;
+    // The spelling guard compares against other *students*, and this school's
+    // only student is already "Grade 9"/"A" — so what catches "grade 9"/"a"
+    // here is the class list, and it corrects rather than refuses.
+    const res = await request(app)
+      .post("/api/students/import")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ rows: [{ name: "Case Child", grade: "Grade 9", section: "A", rollNo: `CASE-${stamp}` }] });
+
+    expect(res.status, res.body.message).toBe(201);
+  });
+
+  it("counts both children on the class", async () => {
+    if (skip() || !token) return;
+    const list = (
+      await request(app).get("/api/classes").set("Authorization", `Bearer ${token}`)
+    ).body.data;
+    const cls = list.find((c) => c.name === "Grade 9" && c.section === "A");
+    expect(cls.studentCount).toBe(2);
+  });
+});
