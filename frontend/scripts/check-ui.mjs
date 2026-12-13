@@ -283,6 +283,16 @@ ok("the class a child is put in is picked by id",
   src.includes("const c=classes.find(x=>x.id===e.target.value);onPick(c?.name??\"\",c?.section??\"\",c?.branchId??null);"),
   "picking a class is back to matching on its name, which two campuses share");
 
+/**
+ * And the demo banner names the demo, not the build. The same deployment
+ * carries the live demo and the schools that sign up beside it, so a banner
+ * keyed on the build told a real school its own roll was sample data shared
+ * with everyone.
+ */
+ok("the demo banner asks who is signed in",
+  src.includes("{isDemoSession(user)&&("),
+  "the banner is back on the build flag, so every school sees it");
+
 console.log("\n=== controls a finger has to reach ===");
 
 /**

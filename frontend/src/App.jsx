@@ -1436,6 +1436,17 @@ const BottomNav=({nav,tab,setTab,user,inst,onLogout,moreLabel="More",logoutLabel
   );
 };
 
+/**
+ * Whether this session is one of the shared demo accounts.
+ *
+ * Those four sign-ins are the demo; anyone else is a school with its own
+ * data, whether or not the demo is switched on for this build.
+ */
+const isDemoSession=(user)=>
+  DEMO_LOGINS_ENABLED&&
+  Boolean(user?.email)&&
+  DEMO_ACCOUNTS.some(a=>a.email.toLowerCase()===String(user.email).toLowerCase());
+
 const Shell=({nav,tab,setTab,user,inst,collapsed,setCollapsed,onLogout,children,moreLabel,logoutLabel})=>{
   // Same for a tab: a long roster leaves you 2,000px down, and the next
   // screen opened at that offset with its own heading out of sight.
@@ -1458,11 +1469,16 @@ const Shell=({nav,tab,setTab,user,inst,collapsed,setCollapsed,onLogout,children,
           collapsed={isCollapsed} setCollapsed={narrow?()=>{}:setCollapsed} onLogout={onLogout} lockCollapsed={narrow}/>
       )}
       <main style={{flex:1,overflowY:"auto",minWidth:0,maxWidth:"100%",animation:"fadeUp .38s ease"}}>
-        {/* On a demo deployment every session is a demo session, so this says so
-            once, quietly, everywhere. Someone clicking through four portals
-            should never have to wonder whether the marks in front of them
-            belong to a real child. */}
-        {DEMO_LOGINS_ENABLED&&(
+        {/* Someone clicking through four demo portals should never have to
+            wonder whether the marks in front of them belong to a real child.
+
+            Keyed on who is signed in, not on whether the demo is switched on.
+            The same deployment carries the live demo and the schools that sign
+            up from the landing page beside it, so "every session is a demo
+            session" was only true of a site nobody had joined yet — a real
+            school saw its own roll labelled as sample data shared with
+            everyone. */}
+        {isDemoSession(user)&&(
           <div style={{background:`${T.gold}18`,borderBottom:`1px solid ${T.gold}40`,color:T.ink,
             padding:"9px 34px",fontSize:12.5,display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
             <span style={{fontWeight:700,color:T.gold}}>Demo</span>
