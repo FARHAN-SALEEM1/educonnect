@@ -11,7 +11,14 @@ export const loginSchema = z.object({
  * cookie. `refreshToken` and `tokenInBody` used to be accepted here; both are
  * gone, so a caller can neither supply a token nor ask for one back.
  */
-export const refreshSchema = z.object({});
+export const refreshSchema = z.object({
+  /**
+   * Only the mobile app sends this, together with the header that makes the
+   * server read it; a browser's token stays in the cookie and a body token
+   * from a browser is ignored rather than trusted. See `usesBearerSession`.
+   */
+  refreshToken: z.string().min(1).optional(),
+});
 
 /** Public institute signup — creates the institute *and* its first admin. */
 export const signupSchema = z.object({

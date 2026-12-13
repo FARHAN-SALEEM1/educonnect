@@ -65,6 +65,31 @@ const publicUser = (user) => ({
  * auth flow, not a switch any caller can flip, so the opt-out is gone rather
  * than merely restricted.
  */
+/**
+ * Whether this caller keeps its refresh token itself, instead of in a cookie.
+ *
+ * A browser gets the httpOnly cookie and nothing else, for the reason set out
+ * above. A phone has no cookie jar the app controls, so the EduConnect mobile
+ * app says so with `X-EduConnect-Client: mobile` and is handed the refresh
+ * token in the response body, to keep in the device keystore (Keychain on
+ * iOS, EncryptedSharedPreferences on Android) where other apps cannot read it.
+ *
+ * This is the deliberate flow the note above asks for, and not the switch it
+ * warns about, because the two channels never mix:
+ *
+ *   - Asking for a body token requires the password. Script injected into the
+ *     web app does not have one, so flipping this header on a login buys it
+ *     nothing it could not already get by asking the user to type it.
+ *   - A refresh that sets this header is read from the body and the cookie is
+ *     never consulted. Injected script cannot read the cookie, so it has no
+ *     token to put in that body — which is exactly what went wrong with
+ *     `?tokenInBody=1`, where the cookie was still the source.
+ *
+ * Both halves matter. Either one alone brings the old hole back.
+ */
+const usesBearerSession = (req) =>
+  String(req.get("x-educonnect-client") ?? "").trim().toLowerCase() === "mobile";
+
 const issueSession = async (user, req, res) => {
   const accessToken = signAccessToken(user);
   const refreshToken = signRefreshToken(user);
@@ -79,6 +104,8 @@ const issueSession = async (user, req, res) => {
     },
   });
 
+  if (usesBearerSession(req)) return { accessToken, refreshToken };
+
   res.cookie(env.cookie.name, refreshToken, refreshCookieOptions());
 
   return { accessToken };
@@ -92,7 +119,10 @@ const issueSession = async (user, req, res) => {
  * body — and accepting one would let a token leaked by any other route be
  * replayed from any origin, sidestepping the cookie's SameSite protection.
  */
-const readRefreshToken = (req) => req.cookies?.[env.cookie.name] || null;
+const readRefreshToken = (req) =>
+  usesBearerSession(req)
+    ? req.body?.refreshToken || null
+    : req.cookies?.[env.cookie.name] || null;
 
 const clearRefreshCookie = (res) => {
   const { maxAge: _ignored, ...options } = refreshCookieOptions();
