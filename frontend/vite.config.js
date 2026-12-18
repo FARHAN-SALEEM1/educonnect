@@ -30,4 +30,38 @@ export default defineConfig({
       },
     },
   },
+
+  /**
+   * The same two settings again, for `vite preview` — the server that serves
+   * a built `dist/`.
+   *
+   * Sharing the dev server through a tunnel does not work: `vite dev` ships
+   * the app as hundreds of separate ES modules, and a free tunnel stalls
+   * part-way through them, so the visitor gets a blank page. A build is a
+   * handful of files instead, which a tunnel carries fine. `vite preview`
+   * has its own config though — it inherits nothing from `server` above —
+   * so the allowed hosts and the /api proxy have to be repeated here.
+   */
+  preview: {
+    port: 4173,
+    allowedHosts: [".ngrok-free.app", ".ngrok.io", ".ngrok.app", ".trycloudflare.com"],
+    proxy: {
+      "/api": {
+        target: "http://localhost:5001",
+        changeOrigin: true,
+        /**
+         * Drop the browser's Origin header before the request leaves here.
+         *
+         * The browser is making a same-origin call — to this preview server,
+         * which then forwards it. Passing its Origin on makes the API judge
+         * the request as cross-origin and answer 403, and over a tunnel that
+         * origin is a hostname the API has never heard of. Removing it is
+         * honest: by this point the proxy is the client.
+         */
+        configure(proxy) {
+          proxy.on("proxyReq", (proxyReq) => proxyReq.removeHeader("origin"));
+        },
+      },
+    },
+  },
 });
