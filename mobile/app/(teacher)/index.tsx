@@ -1,3 +1,4 @@
+import { Link, router } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 
@@ -104,7 +105,11 @@ export default function MyClasses() {
         <Empty text="You have not been allocated any classes yet. The school office assigns them." />
       ) : (
         classes.map((c) => (
-          <TouchableOpacity key={c.subjectId} activeOpacity={0.9}>
+          <TouchableOpacity
+            key={c.subjectId}
+            activeOpacity={0.9}
+            onPress={() => router.push("/roster")}
+          >
             <Card>
               <View style={s.head}>
                 <View style={[s.dot, { backgroundColor: c.color || T.forest }]} />
@@ -142,6 +147,26 @@ export default function MyClasses() {
         ))
       )}
 
+      <SectionTitle>MORE</SectionTitle>
+      <Card style={{ paddingVertical: 4 }}>
+        {(
+          [
+            ["/roster", "Class rosters", "Every student you teach, by class"],
+            ["/profile", "Profile", "Your details and password"],
+          ] as const
+        ).map(([href, title, note]) => (
+          <Link key={href} href={href} asChild>
+            <TouchableOpacity style={s.navRow} activeOpacity={0.7}>
+              <View style={{ flex: 1 }}>
+                <Text style={s.navTitle}>{title}</Text>
+                <Text style={s.navNote}>{note}</Text>
+              </View>
+              <Text style={s.chev}>{"\u203A"}</Text>
+            </TouchableOpacity>
+          </Link>
+        ))}
+      </Card>
+
       <TouchableOpacity style={s.signOut} onPress={signOut} activeOpacity={0.7}>
         <Text style={s.signOutText}>Sign out</Text>
       </TouchableOpacity>
@@ -167,6 +192,16 @@ const s = StyleSheet.create({
   metric: { flex: 1 },
   metricValue: { fontSize: 16, fontWeight: "800", color: T.ink },
   metricLabel: { fontSize: 10, fontWeight: "700", color: T.muted, letterSpacing: 0.5, marginTop: 1 },
+  navRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingVertical: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: T.border,
+  },
+  navTitle: { fontSize: 15, fontWeight: "700", color: T.ink },
+  navNote: { fontSize: 12, color: T.muted, marginTop: 2 },
+  chev: { fontSize: 22, color: T.muted, marginLeft: 12 },
   signOut: { marginTop: 24, alignItems: "center", paddingVertical: 12 },
   signOutText: { color: T.danger, fontWeight: "700", fontSize: 14 },
 });

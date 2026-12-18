@@ -57,6 +57,14 @@ export default function TeacherTabs() {
         name="notices"
         options={{ title: "Notices", tabBarIcon: icon("megaphone.fill", "campaign") }}
       />
+
+      {/*
+        Reached from the Classes tab rather than the tab bar. The five tabs
+        above are the five the user manual documents, and a sixth would not
+        fit a thumb's width anyway.
+      */}
+      <Tabs.Screen name="roster" options={{ href: null }} />
+      <Tabs.Screen name="profile" options={{ href: null }} />
     </Tabs>
   );
 }

@@ -1,8 +1,17 @@
+import { Link } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 
 import { api } from "../../src/api";
 import { ChildPicker, useChild } from "../../src/child";
+import {
+  aiScoreFrom,
+  aiScoreLabel,
+  hasAnyMark,
+  projectedAverage,
+  type Insight,
+  type SubjectRow,
+} from "../../src/insight";
 import { useSession } from "../../src/session";
 import { T, rupees, statusColour } from "../../src/theme";
 import { Card, Empty, Pill, SectionTitle, Screen, Stat } from "../../src/ui";
@@ -17,9 +26,10 @@ type Dash = {
     section: string;
     rollNo: string;
     average: number;
+    subjects: SubjectRow[];
     attendance: { rate: number; present: number; absent: number; late: number; total: number };
     fees: { outstanding?: number; pending?: number };
-    insights: Array<{ riskLevel?: string; aiScore?: number; predictedGpa?: number }>;
+    insights: Insight[];
   }>;
 };
 
@@ -44,9 +54,20 @@ export default function ParentDashboard() {
   }, [load]);
 
   const row = data?.children.find((c) => c.id === child?.id) ?? data?.children[0];
-  const insight = row?.insights?.[0];
-  const risk = String(insight?.riskLevel ?? "").toUpperCase();
-  const riskColour = risk === "HIGH" ? T.danger : risk === "MEDIUM" ? T.warning : T.success;
+
+  /**
+   * The API sends insight rows, not a score. This screen used to read an
+   * `aiScore` field off the first row — a field `AiInsight` has never had —
+   * so every child was shown a flat 0 out of 100. The score is derived, by
+   * the same rule the web portal uses, in src/insight.ts.
+   */
+  const insights = row?.insights ?? [];
+  const marked = hasAnyMark(row?.subjects ?? []);
+  const score = aiScoreFrom(insights, marked);
+  const label = aiScoreLabel(score);
+  const projected = projectedAverage(row?.subjects ?? []);
+  const scoreTone =
+    score == null ? T.muted : score >= 75 ? T.success : score >= 60 ? T.warning : T.danger;
 
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
@@ -81,20 +102,28 @@ export default function ParentDashboard() {
             </View>
           </Card>
 
-          {insight ? (
-            <Card>
-              <View style={s.cardHead}>
-                <Text style={s.cardTitle}>AI insight</Text>
-                {risk ? <Pill label={`${risk} RISK`} colour={riskColour} /> : null}
-              </View>
-              <View style={s.statRow}>
-                <Stat label="AI Score" value={Math.round(insight.aiScore ?? 0)} tone={T.forest} note="Out of 100" />
-                {insight.predictedGpa != null ? (
-                  <Stat label="Predicted GPA" value={Number(insight.predictedGpa).toFixed(2)} tone={T.ink} />
-                ) : null}
-              </View>
-            </Card>
-          ) : null}
+          <Card>
+            <View style={s.cardHead}>
+              <Text style={s.cardTitle}>AI insight</Text>
+              <Pill label={label.toUpperCase()} colour={scoreTone} />
+            </View>
+            <View style={s.statRow}>
+              <Stat
+                label="AI Score"
+                value={score == null ? "\u2014" : `${score} / 100`}
+                tone={scoreTone}
+                note={marked ? "Out of 100" : "Nothing marked yet"}
+              />
+              {projected != null ? (
+                <Stat label="Projected" value={`${projected}%`} tone={T.ink} note="Across forecast subjects" />
+              ) : null}
+            </View>
+            <Link href="/ai" asChild>
+              <TouchableOpacity style={s.more} activeOpacity={0.7}>
+                <Text style={s.moreText}>{"See the full AI report \u203A"}</Text>
+              </TouchableOpacity>
+            </Link>
+          </Card>
 
           <SectionTitle>ATTENDANCE THIS SESSION</SectionTitle>
           <Card>
@@ -130,6 +159,28 @@ export default function ParentDashboard() {
         </>
       )}
 
+      <SectionTitle>MORE</SectionTitle>
+      <Card style={{ paddingVertical: 4 }}>
+        {(
+          [
+            ["/attendance", "Attendance", "Every day marked this session"],
+            ["/timetable", "Timetable", "The week\u2019s lessons"],
+            ["/ai", "AI report", "Predictions and what to work on"],
+            ["/profile", "Profile", "Your details and password"],
+          ] as const
+        ).map(([href, title, note]) => (
+          <Link key={href} href={href} asChild>
+            <TouchableOpacity style={s.navRow} activeOpacity={0.7}>
+              <View style={{ flex: 1 }}>
+                <Text style={s.navTitle}>{title}</Text>
+                <Text style={s.navNote}>{note}</Text>
+              </View>
+              <Text style={s.chev}>{"\u203A"}</Text>
+            </TouchableOpacity>
+          </Link>
+        ))}
+      </Card>
+
       <TouchableOpacity style={s.signOut} onPress={signOut} activeOpacity={0.7}>
         <Text style={s.signOutText}>Sign out</Text>
       </TouchableOpacity>
@@ -147,6 +198,18 @@ const s = StyleSheet.create({
   attCell: { alignItems: "center", flex: 1 },
   attValue: { fontSize: 22, fontWeight: "800" },
   attLabel: { fontSize: 10, fontWeight: "700", color: T.muted, marginTop: 2, letterSpacing: 0.5 },
+  more: { marginTop: 14, paddingTop: 12, borderTopWidth: 1, borderTopColor: T.border },
+  moreText: { color: T.forest, fontWeight: "700", fontSize: 13 },
+  navRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingVertical: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: T.border,
+  },
+  navTitle: { fontSize: 15, fontWeight: "700", color: T.ink },
+  navNote: { fontSize: 12, color: T.muted, marginTop: 2 },
+  chev: { fontSize: 22, color: T.muted, marginLeft: 12 },
   signOut: { marginTop: 24, alignItems: "center", paddingVertical: 12 },
   signOutText: { color: T.danger, fontWeight: "700", fontSize: 14 },
 });

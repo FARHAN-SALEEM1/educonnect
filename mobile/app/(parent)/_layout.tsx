@@ -59,6 +59,16 @@ export default function ParentTabs() {
           name="notices"
           options={{ title: "Notices", tabBarIcon: icon("megaphone.fill", "campaign") }}
         />
+
+        {/*
+          Everything the web portal's parent tabs cover that will not fit in a
+          thumb's width. `href: null` keeps these out of the tab bar while
+          leaving them routable, so the dashboard can link to them.
+        */}
+        <Tabs.Screen name="attendance" options={{ href: null }} />
+        <Tabs.Screen name="timetable" options={{ href: null }} />
+        <Tabs.Screen name="ai" options={{ href: null }} />
+        <Tabs.Screen name="profile" options={{ href: null }} />
       </Tabs>
     </ChildProvider>
   );

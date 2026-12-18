@@ -270,4 +270,34 @@ export const api = {
   gradebook: (params?: Record<string, unknown>) =>
     call("GET", "/assessments/gradebook" + query(params)),
   submitGrades: (payload: unknown) => call("POST", "/assessments/bulk", payload),
+
+  // ── the screens the web portal has and this app was missing ──────
+  attendanceSummary: (params?: Record<string, unknown>) =>
+    call("GET", "/attendance/summary" + query(params)),
+  /**
+   * The timetable, scoped by the server to what the caller may see: a parent
+   * gets their own children's classes, a teacher their own lessons. The
+   * admin-only /timetable/schedule route would 403 for both.
+   */
+  timetable: (params?: Record<string, unknown>) =>
+    call("GET", "/timetable" + query(params)),
+
+  // ── the signed-in account ────────────────────────────────────────
+  me: () => call("GET", "/auth/me"),
+  updateProfile: (payload: unknown) => call("PATCH", "/auth/me", payload),
+  /**
+   * Changing the password revokes every session the account had — this one
+   * included — and the API hands back a replacement in the same response.
+   * Saving it is what keeps the parent signed in; without this the next
+   * request would carry a token whose refresh token no longer exists, and the
+   * app would throw them out for doing the right thing.
+   */
+  async changePassword(currentPassword: string, newPassword: string) {
+    const data = await call("POST", "/auth/change-password", {
+      currentPassword,
+      newPassword,
+    });
+    await session.save(data);
+    return data;
+  },
 };
