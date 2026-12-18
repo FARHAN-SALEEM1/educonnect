@@ -1,4 +1,4 @@
-import { Fragment, useState, useEffect, useMemo, useReducer } from "react";
+import { Fragment, useState, useEffect, useId, useMemo, useReducer } from "react";
 import api from "./api/endpoints.js";
 import { t, tc, tn, useLang, getLang, setLang } from "./i18n.js";
 import { tokens, restoreSession, setSessionExpiredHandler } from "./api/client.js";
@@ -766,7 +766,7 @@ const useClasses=(nonce=0)=>{
  * named a single class, and some admit a child mid-year into a class they
  * have not made yet. It is just no longer the only option.
  */
-const ClassPicker=({classes,grade,section,branchId,onPick,onTypeAgain})=>{
+const ClassPicker=({classes,students=[],grade,section,branchId,onPick,onTypeAgain})=>{
   const named=classes.length>0;
   /*
    * Keyed by id, not by name, because a grade and section name one class
@@ -786,11 +786,58 @@ const ClassPicker=({classes,grade,section,branchId,onPick,onTypeAgain})=>{
   const[choice,setChoice]=useState(null);
   const typing=choice??(!named||(Boolean(grade)&&!match));
 
+  /*
+   * The spellings already in use, offered rather than imposed.
+   *
+   * A rule that refused an unfamiliar spelling was tried here and taken out
+   * again: one old typo in a school's roster became a gate that turned away
+   * every *correct* entry after it, because no rule can tell which of two
+   * spellings is the mistake. A list the field suggests costs nothing when
+   * it guesses wrong, and keeps a class from quietly splitting in two when
+   * it guesses right.
+   */
+  const uid=useId();
+  const seen=useMemo(()=>{
+    const uniq=xs=>[...new Set(xs.map(x=>String(x??"").trim()).filter(Boolean))]
+      // Numeric collation, so "Grade 10" follows "Grade 9" instead of "Grade 1".
+      .sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));
+    return{
+      grades:uniq([...classes.map(c=>c.name),...students.map(x=>x.grade)]),
+      sections:uniq([...classes.map(c=>c.section),...students.map(x=>x.section)]),
+    };
+  },[classes,students]);
+
+  /*
+   * "grade 8" where the school keeps "Grade 8" reads as the same class and
+   * matches as a different one, so the child lands on no roster, no register
+   * and no timetable. Said once, with the school's own spelling a click
+   * away — and only said, never enforced: a school may rename a class, and
+   * the first child of the new name has to get in.
+   */
+  const fold=v=>String(v??"").trim().toLowerCase().replace(/\s+/g," ");
+  const nearGrade=grade?seen.grades.find(g=>g!==grade&&fold(g)===fold(grade)):undefined;
+  const nearSection=section?seen.sections.find(x=>x!==section&&fold(x)===fold(section)):undefined;
+
   if(!named||typing){
     return(
       <>
-        <Inp label="Grade*" value={grade} onChange={e=>onTypeAgain("grade",e.target.value)} placeholder="Grade 8"/>
-        <Inp label="Section*" value={section} onChange={e=>onTypeAgain("section",e.target.value)} placeholder="A"/>
+        <Inp label="Grade*" value={grade} onChange={e=>onTypeAgain("grade",e.target.value)} placeholder="Grade 8" list={`${uid}g`}/>
+        {/* A <datalist> is display:none, so it takes no cell in the grid. */}
+        <datalist id={`${uid}g`}>{seen.grades.map(g=><option key={g} value={g}/>)}</datalist>
+        <Inp label="Section*" value={section} onChange={e=>onTypeAgain("section",e.target.value)} placeholder="A" list={`${uid}s`}/>
+        <datalist id={`${uid}s`}>{seen.sections.map(x=><option key={x} value={x}/>)}</datalist>
+        {(nearGrade||nearSection)&&(
+          <div style={{gridColumn:"1/-1",marginTop:-6,marginBottom:6,fontSize:11.5,color:T.warning,fontWeight:600,lineHeight:1.5}}>
+            This school already writes it{" "}
+            <span
+              onClick={()=>{if(nearGrade)onTypeAgain("grade",nearGrade);if(nearSection)onTypeAgain("section",nearSection);}}
+              style={{textDecoration:"underline",cursor:"pointer"}}>
+              {[nearGrade??grade,nearSection??section].filter(Boolean).join(" ")}
+            </span>
+            . Spelt another way it becomes a second class, and the child joins
+            neither roster.
+          </div>
+        )}
         {named&&(
           <div style={{gridColumn:"1/-1",marginTop:-6,marginBottom:6}}>
             <span onClick={()=>setChoice(false)} style={{fontSize:11.5,color:T.forest,cursor:"pointer",fontWeight:600}}>
@@ -6509,7 +6556,7 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
           {type!=="Student"&&<Inp label="Email*" value={f.email} onChange={e=>s("email",e.target.value)} type="email"/>}
           <Inp label="Phone" value={f.phone} onChange={e=>s("phone",e.target.value)} placeholder="03001234567" maxLength={11}/>
           {type==="Student"&&<>
-            <ClassPicker classes={schoolClasses} grade={f.grade} section={f.section} branchId={f.branchId}
+            <ClassPicker classes={schoolClasses} students={students} grade={f.grade} section={f.section} branchId={f.branchId}
               onPick={(g,sec,b)=>setF(x=>({...x,grade:g,section:sec,branchId:b??x.branchId}))} onTypeAgain={s}/>
             <Inp label="Roll No.*" value={f.roll} onChange={e=>s("roll",e.target.value)} style={{gridColumn:"1/-1"}}/>
             <div style={{gridColumn:"1/-1"}}>
@@ -7105,7 +7152,7 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
           {type!=="Student"&&<Inp label="Email*" value={f.email} onChange={e=>s("email",e.target.value)} placeholder="email@example.com" type="email"/>}
           <Inp label="Phone" value={f.phone} onChange={e=>s("phone",e.target.value)} placeholder="03001234567" maxLength={11} style={type==="Student"?{gridColumn:"1/-1"}:undefined}/>
           {type==="Student"&&<>
-            <ClassPicker classes={schoolClasses} grade={f.grade} section={f.section} branchId={f.branchId}
+            <ClassPicker classes={schoolClasses} students={students} grade={f.grade} section={f.section} branchId={f.branchId}
               onPick={(g,sec,b)=>setF(x=>({...x,grade:g,section:sec,branchId:b??x.branchId}))} onTypeAgain={s}/>
             <Inp label="Roll No.*" value={f.roll} onChange={e=>s("roll",e.target.value)} placeholder="2024-001" style={{gridColumn:"1/-1"}}/>
             {/* Siblings share a guardian. Leaving this blank is normal — a

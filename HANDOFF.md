@@ -4671,7 +4671,12 @@ hoti hai.
     par jaan boojh kar nahi — wahan laga kar dekha gaya to seeded school ki ek purani
     typo ne har agli **sahi** entry rokna shuru kar di, kyunke rule ye jaan hi nahi
     sakta ke do hijjon mein ghalat kaunsa hai. Sahi hal refusal nahi, **sahoolat** hai:
-    frontend par maujooda grades ka `datalist`. Wo abhi banaya nahi gaya.
+    frontend par maujooda grades ka `datalist`. **2026-12-18 ko ban gaya** — `ClassPicker`
+    ab school ke maujooda grades aur sections (named classes + enrolled students, dono se)
+    `<datalist>` mein pesh karta hai, aur jab likha hua sirf hijjon mein mukhtalif ho
+    ("grade 10" jahan school "Grade 10" likhta hai) to aik line yaad dilati hai, jiske
+    aik click se school ki apni spelling bhar jati hai. Rokta phir bhi kuch nahi: naya
+    grade likhna pehle jaisa hi chalta hai, warna wahi purana masla wapas aa jata.
 12. **🟢 Do chhote khule masle** — session se bahar ki *guzri* attendance dates, aur
     GRADUATED student ki attendance. Dono par jaan boojh kar faisla hua hai; wajoohat
     section 6n ke "Khule masle" mein likhi hain. (P2002 ka field-name leak yahan teesra
