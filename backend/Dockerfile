@@ -20,6 +20,12 @@ FROM node:20-alpine AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
 
+# The server reads PORT and falls back to 5000, while EXPOSE and the health
+# probe below say 5001 — so a plain `docker run` with no PORT set listened on
+# one port and was probed on another, and the container never became healthy.
+# Platforms that inject their own PORT (Railway, Render) still override this.
+ENV PORT=5001
+
 # Prisma needs OpenSSL on Alpine.
 RUN apk add --no-cache openssl
 
