@@ -31,6 +31,7 @@ import {
 } from "../services/session.service.js";
 import { emailField, phone as phoneRule } from "../validators/common.js";
 import { count } from "../utils/plural.js";
+import { unusablePassword } from "../utils/password.js";
 
 const DAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -190,6 +191,26 @@ export const listStudents = asyncHandler(async (req, res) => {
     duesByStudent.set(row.studentId, (duesByStudent.get(row.studentId) ?? 0) + balanceOf(row));
   }
 
+  /**
+   * Whether this child has been billed at all.
+   *
+   * A zero balance reads two ways — everything settled, or nothing ever
+   * issued — and the roster badged both of them "Paid". A school that had
+   * just entered its students saw three hundred rows reporting cleared fees
+   * before one challan existed. The query above only sees unpaid invoices,
+   * so it cannot tell the two apart; this one can, and counts nothing.
+   */
+  const billed = new Set(
+    studentIds.length
+      ? (
+          await prisma.feeInvoice.groupBy({
+            by: ["studentId"],
+            where: { studentId: { in: studentIds } },
+          })
+        ).map((r) => r.studentId)
+      : []
+  );
+
   // Rank is computed across the whole scoped cohort, not just this page —
   // a page-local rank would be meaningless once you turn to page two.
   const cohort = await prisma.student.findMany({
@@ -286,6 +307,7 @@ export const listStudents = asyncHandler(async (req, res) => {
 
       attendance: attendanceSummary(records),
       duesOutstanding: duesByStudent.get(s.id) ?? 0,
+      billed: billed.has(s.id),
     };
   });
 
@@ -784,6 +806,24 @@ export const importStudents = asyncHandler(async (req, res) => {
   const result = await prisma.$transaction(async (tx) => {
     // Reuse a guardian across siblings instead of creating duplicates.
     const parentByEmail = new Map();
+    /**
+     * Guardians who end this import able to sign in.
+     *
+     * The box the admin ticks says "Create guardian accounts", and until now
+     * this path created the guardian *record* and stopped there — no login, no
+     * password, nothing said. A school that onboarded by spreadsheet, which is
+     * every school with more than a handful of children, got a parent portal no
+     * parent could open, and no hint as to why.
+     *
+     * No password is set: the guardian gets in through "Forgot your
+     * password?", the same door that already replaces the single-guardian
+     * form's generated one. That keeps this path clear of email delivery and
+     * of handing an admin a list of hundreds of plaintext passwords — and
+     * clear of bcrypt, which at this cost would alone put a full file past
+     * ten minutes and time the transaction out.
+     */
+    const emailTaken = new Set();
+    let loginsCreated = 0;
     if (createParents) {
       // Already trimmed and lowercased by emailProblem, so this matches what
       // the other routes stored rather than whatever casing the file used.
@@ -793,6 +833,14 @@ export const importStudents = asyncHandler(async (req, res) => {
           where: { instituteId, email: { in: emails } },
         });
         for (const p of found) parentByEmail.set(p.email, p);
+        // An email already signed in with — a teacher's, or a guardian added
+        // by hand earlier — must not have a second account made for it.
+        for (const u of await tx.user.findMany({
+          where: { email: { in: emails } },
+          select: { email: true },
+        })) {
+          emailTaken.add(u.email);
+        }
       }
     }
 
@@ -810,14 +858,32 @@ export const importStudents = asyncHandler(async (req, res) => {
         let parent = parentByEmail.get(email);
 
         if (!parent) {
+          const guardianName = row.guardianName?.trim() || `Guardian of ${row.name.trim()}`;
+          let userId = null;
+          if (!emailTaken.has(email)) {
+            const user = await tx.user.create({
+              data: {
+                name: guardianName,
+                email,
+                phone: row.guardianPhone?.trim() || null,
+                passwordHash: unusablePassword(),
+                role: "PARENT",
+                instituteId,
+              },
+            });
+            userId = user.id;
+            emailTaken.add(email);
+            loginsCreated += 1;
+          }
           parent = await tx.parent.create({
             data: {
               code: parentCodes[nextParentCode++],
-              name: row.guardianName?.trim() || `Guardian of ${row.name.trim()}`,
+              name: guardianName,
               email,
               phone: row.guardianPhone?.trim() || null,
               relation: row.guardianRelation?.trim() || "Guardian",
               instituteId,
+              userId,
             },
           });
           parentByEmail.set(email, parent);
@@ -851,7 +917,7 @@ export const importStudents = asyncHandler(async (req, res) => {
       });
     }
 
-    return { madeStudents, parentsCreated: parentByEmail.size };
+    return { madeStudents, parentsCreated: parentByEmail.size, loginsCreated };
   });
 
   audit(req, {
@@ -865,6 +931,7 @@ export const importStudents = asyncHandler(async (req, res) => {
     {
       imported: result.madeStudents.length,
       parentsCreated: result.parentsCreated,
+      loginsCreated: result.loginsCreated,
       skipped: errors.length,
       seatsRemaining: seats - result.madeStudents.length,
       students: result.madeStudents,

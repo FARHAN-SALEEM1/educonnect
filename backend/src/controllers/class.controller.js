@@ -22,6 +22,45 @@ const CLASS_INCLUDE = {
 };
 
 /**
+ * Two classes are the same class when their names read the same, not when
+ * their bytes match.
+ *
+ * Postgres compares strings case-sensitively, so "Grade 9"/"A" and
+ * "grade 9"/"a" both slipped past the clash checks below and a school ended
+ * up with two classes for one room of children. A class owns no student
+ * rows: its roster is everyone whose grade and section match this very pair,
+ * and the register, the gradebook and the parent timetable all read it. So a
+ * duplicate does not merely clutter the Classes screen — it splits all three
+ * in two, and neither half holds the whole class.
+ *
+ * Inner spacing is folded for the same reason: "Grade  9" is not a new class.
+ */
+const fold = (v) => String(v ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+
+/**
+ * The class in `year` that `candidate` would collide with, or null. A code
+ * clash is reported ahead of a name clash, as it always was. `skipId` is the
+ * row being edited, which cannot clash with itself.
+ */
+const findClash = async (instituteId, year, candidate, skipId = null) => {
+  const siblings = await prisma.academicClass.findMany({
+    where: { instituteId, academicYear: year, ...(skipId && { id: { not: skipId } }) },
+    select: { id: true, name: true, section: true, code: true, branchId: true },
+  });
+  const onCode = siblings.find((c) => fold(c.code) === fold(candidate.code));
+  if (onCode) return { row: onCode, on: "code" };
+  // A grade and section identify one class *at one campus*, so the pair only
+  // clashes within the same campus — Gulberg and DHA may each run a Grade 8 A.
+  const onPair = siblings.find(
+    (c) =>
+      fold(c.name) === fold(candidate.name) &&
+      fold(c.section) === fold(candidate.section) &&
+      (c.branchId ?? null) === (candidate.branchId ?? null)
+  );
+  return onPair ? { row: onPair, on: "pair" } : null;
+};
+
+/**
  * The year a roster is live for.
  *
  * A student carries one grade and one section, with no year attached — so a
@@ -201,21 +240,13 @@ export const createClass = asyncHandler(async (req, res) => {
   const { name, section, code, academicYear } = req.body;
   const branchId = req.body.branchId ?? null;
 
-  // A grade and section identify one class *at one campus*, so the pair only
-  // clashes within the same campus — Gulberg and DHA may each run a Grade 8 A.
   // A code still has to be unique across the school for the year.
-  const clash = await prisma.academicClass.findFirst({
-    where: {
-      instituteId: req.instituteId,
-      academicYear,
-      OR: [{ code }, { AND: [{ name }, { section }, { branchId }] }],
-    },
-  });
+  const clash = await findClash(req.instituteId, academicYear, { name, section, code, branchId });
   if (clash) {
     throw ApiError.conflict(
-      clash.code === code
-        ? `Class code "${code}" is already used by ${clash.name} ${clash.section} in ${academicYear}`
-        : `${name} ${section} already exists in ${academicYear} as "${clash.code}"`
+      clash.on === "code"
+        ? `Class code "${code}" is already used by ${clash.row.name} ${clash.row.section} in ${academicYear}`
+        : `${name} ${section} already exists in ${academicYear} as "${clash.row.code}"`
     );
   }
 
@@ -239,20 +270,10 @@ export const updateClass = asyncHandler(async (req, res) => {
   if (!existing) throw ApiError.notFound("Class not found");
 
   const next = { ...existing, ...req.body };
-  const clash = await prisma.academicClass.findFirst({
-    where: {
-      instituteId: existing.instituteId,
-      academicYear: next.academicYear,
-      id: { not: existing.id },
-      OR: [
-        { code: next.code },
-        { AND: [{ name: next.name }, { section: next.section }, { branchId: next.branchId ?? null }] },
-      ],
-    },
-  });
+  const clash = await findClash(existing.instituteId, next.academicYear, next, existing.id);
   if (clash) {
     throw ApiError.conflict(
-      `Another class in ${next.academicYear} already uses that ${clash.code === next.code ? "code" : "name and section"}`
+      `Another class in ${next.academicYear} already uses that ${clash.on === "code" ? "code" : "name and section"}`
     );
   }
 

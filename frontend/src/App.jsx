@@ -2006,6 +2006,14 @@ const ResetPassword=({token,onDone,onRequestNew})=>{
  * one edit rather than four.
  */
 const TRIAL_DAYS=14;
+/**
+ * What the status button is about to do.
+ *
+ * A school that has never been active cannot be "reactivated". A fresh
+ * signup sits at PENDING waiting for its first approval, and labelling that
+ * button Reactivate told the platform owner it had been live once before.
+ */
+const statusVerb=status=>status==="active"?"Suspend":status==="pending"?"Activate":"Reactivate";
 const HERO_FACTS=[
   ["4","Portals","Platform, admin, teacher, parent"],
   ["11","Modules","Attendance to fee challans"],
@@ -2128,7 +2136,18 @@ const Signup=({onBack,onLogin})=>{
                 <div style={{fontSize:13,color:T.ink,marginBottom:4}}>Email: <b style={{color:T.forest}}>{f.adminEmail}</b></div>
                 <div style={{fontSize:13,color:T.ink}}>Password: <b style={{color:T.forest}}>{f.adminPass}</b></div>
               </div>
-              <Btn onClick={onLogin} full style={{padding:"13px",fontSize:14,borderRadius:11}}>Login to Your Admin Portal →</Btn>
+              {/* A new school is created PENDING and cannot sign in until the platform
+                  owner activates it. "Login to Your Admin Portal" walked every new
+                  school straight into a refusal it had been given no warning of.
+                  The trial clock is restarted on approval, so the wait costs them
+                  nothing — but only a school that is told so knows that. */}
+              <div style={{background:"#FFFBEB",border:`1px solid ${T.warning}44`,borderRadius:12,padding:"14px 16px",marginBottom:22,textAlign:"left"}}>
+                <div style={{fontSize:13,fontWeight:700,color:T.warning,marginBottom:5}}>⏳ Awaiting activation</div>
+                <div style={{fontSize:12.5,color:T.muted,lineHeight:1.7}}>
+                  Every new school is checked by the EduConnect team before it opens, so you cannot sign in just yet. Your {TRIAL_DAYS}-day trial begins the day <b>{f.name}</b> is activated — none of it is spent waiting.
+                </div>
+              </div>
+              <Btn onClick={onLogin} full style={{padding:"13px",fontSize:14,borderRadius:11}}>Go to Sign In →</Btn>
             </div>
           ):step===1?(
             <>
@@ -2156,9 +2175,16 @@ const Signup=({onBack,onLogin})=>{
             <>
               <div style={{fontFamily:"Georgia,serif",fontSize:24,fontWeight:800,color:T.ink,marginBottom:4}}>Choose Your Plan</div>
               <p style={{fontSize:13,color:T.muted,marginBottom:22}}>{TRIAL_DAYS}-day free trial. No credit card required.</p>
-              <div style={{display:"flex",flexDirection:"column",gap:12,marginBottom:22}}>
+              {/* A plain div with an onClick could only be reached with a mouse,
+                  and "Next" stays disabled until a plan is chosen — so signing up
+                  was impossible from the keyboard. These are one choice out of
+                  three, which is a radio group, so they are marked and keyed as
+                  one. */}
+              <div role="radiogroup" aria-label="Choose your plan" style={{display:"flex",flexDirection:"column",gap:12,marginBottom:22}}>
                 {PLANS.map(pl=>(
                   <div key={pl.id} onClick={()=>setPlan(pl.id)}
+                    role="radio" aria-checked={plan===pl.id} tabIndex={0}
+                    onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();setPlan(pl.id);}}}
                     style={{padding:"18px 20px",borderRadius:14,border:`2px solid ${plan===pl.id?pl.color:T.border}`,background:plan===pl.id?`${pl.color}09`:T.paper,cursor:"pointer",transition:"all .15s",position:"relative"}}>
                     {pl.popular&&<div style={{position:"absolute",top:12,right:12,background:`${pl.color}18`,color:pl.color,borderRadius:99,padding:"2px 10px",fontSize:11,fontWeight:700}}>Popular</div>}
                     <div className="ec-planrow" style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
@@ -2179,7 +2205,7 @@ const Signup=({onBack,onLogin})=>{
               </div>
               <div style={{background:`${T.warning}12`,border:`1px solid ${T.warning}40`,borderRadius:12,padding:"12px 16px",marginBottom:18}}>
                 <div style={{fontSize:12,color:T.warning,fontWeight:700,marginBottom:3}}>💳 Trial Period</div>
-                <div style={{fontSize:12,color:T.muted}}>{TRIAL_DAYS}-day free trial starts immediately. Invoice sent at end of trial period.</div>
+                <div style={{fontSize:12,color:T.muted}}>{TRIAL_DAYS}-day free trial, starting the day your school is activated. Invoice sent at the end of it.</div>
               </div>
               <div style={{display:"flex",gap:10}}>
                 <Btn onClick={()=>setStep(1)} out color={T.muted} style={{flex:1,padding:"11px",borderRadius:11}}>← Back</Btn>
@@ -3843,15 +3869,17 @@ const SuperAdmin=({user,db,setDb,onLogout,onReload})=>{
 
   const toggleStatus=inst=>{
     const suspending=inst.status==="active";
-    const verb=suspending?"Suspend":"Reactivate";
+    const first=inst.status==="pending";
     if(!window.confirm(
       suspending
         ? `Suspend ${inst.name}?\n\nEveryone there — admins, teachers and parents — is locked out immediately until you reactivate it. No data is deleted.`
-        : `Reactivate ${inst.name}?\n\nIts users will be able to sign in again.`
+        : first
+          ? `Activate ${inst.name}?\n\nIts admin can sign in straight away, and its ${TRIAL_DAYS}-day trial starts today.`
+          : `Reactivate ${inst.name}?\n\nIts users will be able to sign in again.`
     ))return;
     run(`status-${inst.id}`,
       ()=>api.institutes.changeStatus(inst.id,suspending?"SUSPENDED":"ACTIVE"),
-      `${inst.name} ${suspending?"suspended":"reactivated"}.`);
+      `${inst.name} ${suspending?"suspended":first?"activated":"reactivated"}.`);
     if(selInst?.id===inst.id)setSelInst(null);
   };
 
@@ -4324,7 +4352,7 @@ const SuperAdmin=({user,db,setDb,onLogout,onReload})=>{
               <div style={{display:"flex",gap:10,marginTop:16,flexWrap:"wrap"}}>
                 <Btn onClick={()=>setModal(`plan-${selInst.id}`)} out color={T.blue} style={{padding:"8px 16px",fontSize:12}}>Change Plan</Btn>
                 <Btn onClick={()=>toggleStatus(selInst)} out color={selInst.status==="active"?T.warning:T.success} style={{padding:"8px 16px",fontSize:12}} disabled={busy===`status-${selInst.id}`}>
-                  {busy===`status-${selInst.id}`?"Working…":selInst.status==="active"?"Suspend Institute":"Reactivate Institute"}
+                  {busy===`status-${selInst.id}`?"Working…":`${statusVerb(selInst.status)} Institute`}
                 </Btn>
                 <Btn onClick={()=>{setSelInst(selInst);setTab("revenue");}} out color={T.forest} style={{padding:"8px 16px",fontSize:12}}>View Billing</Btn>
                 <Btn onClick={()=>removeInstitute(selInst)} out color={T.danger} style={{padding:"8px 16px",fontSize:12,marginLeft:"auto"}} disabled={busy===`del-${selInst.id}`}>
@@ -4372,7 +4400,7 @@ const SuperAdmin=({user,db,setDb,onLogout,onReload})=>{
                   <Btn onClick={()=>{setSelInst(i);setTab("dashboard");}} out color={T.forest} style={{flex:1,padding:"8px",fontSize:12,textAlign:"center"}}>Manage</Btn>
                   <Btn onClick={()=>setModal(`plan-${i.id}`)} out color={T.blue} style={{flex:1,padding:"8px",fontSize:12,textAlign:"center"}}>Change Plan</Btn>
                   <Btn onClick={()=>toggleStatus(i)} out color={i.status==="active"?T.warning:T.success} style={{flex:1,padding:"8px",fontSize:12,textAlign:"center"}} disabled={busy===`status-${i.id}`}>
-                    {i.status==="active"?"Suspend":"Reactivate"}
+                    {statusVerb(i.status)}
                   </Btn>
                 </div>
               </Crd>
@@ -4589,6 +4617,39 @@ const AdminClassesTab=({teachers,students,onChanged})=>{
   const[roster,setRoster]=useState(null);     // class whose students are open
   const[busy,setBusy]=useState("");
 
+  /**
+   * Putting a class into the subjects its grade runs.
+   *
+   * A subject carries a grade and a student carries a grade, but nothing
+   * joins the two until an enrolment row exists — and no screen anywhere made
+   * one, so `POST /subjects/enroll/bulk` sat written, tested and unreachable
+   * behind an API client nothing called. A school that set itself up through
+   * these screens got a Grade Book reading "No students enrolled in this
+   * subject" for every subject it owned, and the one place that said so was
+   * the teacher's screen, where enrolling is not a teacher's to do.
+   *
+   * Offered per class, not done silently on the way past, because a school
+   * that streams its options — Biology or Computer Science, not both — must
+   * stay able to say so. The server skips duplicates, so pressing this twice
+   * costs nothing.
+   */
+  const[enrolNonce,setEnrolNonce]=useState(0);
+  const schoolSubjects=useSubjects(enrolNonce);
+  const gradeSubjects=grade=>schoolSubjects.filter(x=>(x.grade??"")===grade);
+  const awaitingSubjects=c=>
+    students.filter(s=>s.grade===c.name&&s.section===c.section&&!s.subjects?.length);
+  const enrolClass=async(c)=>{
+    const kids=awaitingSubjects(c), subs=gradeSubjects(c.name);
+    if(!kids.length||!subs.length)return;
+    setBusy(`enrol-${c.id}`); setErr("");
+    try{
+      const r=await api.subjects.bulkEnroll(kids.map(x=>x.id),subs.map(x=>x.id));
+      flash(`${c.name} ${c.section}: ${count(r?.created??0,"enrolment")} created.`);
+      setEnrolNonce(n=>n+1); onChanged?.();
+    }catch(e){setErr(e?.message||`Could not enrol ${c.name} ${c.section}`);}
+    finally{setBusy("");}
+  };
+
   const load=async()=>{
     setErr("");
     try{
@@ -4697,6 +4758,19 @@ const AdminClassesTab=({teachers,students,onChanged})=>{
                 <div>Class teacher · {c.classTeacher?.name||"Not assigned"}</div>
               </div>
 
+              {(()=>{
+                const kids=awaitingSubjects(c), subs=gradeSubjects(c.name);
+                if(!kids.length||!subs.length)return null;
+                return (
+                  <div style={{fontSize:11.5,color:T.ink,background:`${T.warning}0E`,border:`1px solid ${T.warning}44`,borderRadius:9,padding:"10px 11px",marginBottom:12,lineHeight:1.6}}>
+                    {count(kids.length,"student")} here take none of {c.name}’s {count(subs.length,"subject")} yet, so the Grade Book has no one to mark.
+                    <Btn onClick={()=>enrolClass(c)} disabled={busy===`enrol-${c.id}`} out color={T.warning}
+                      style={{marginTop:8,padding:"6px 12px",fontSize:11.5,width:"100%"}}>
+                      {busy===`enrol-${c.id}`?"Enrolling…":`Enrol them in all ${subs.length}`}
+                    </Btn>
+                  </div>
+                );
+              })()}
               <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
                 <Btn out color={T.forest} onClick={()=>setEditing(c)} style={{flex:1,padding:"8px",fontSize:12}}>Edit</Btn>
                 <Btn out color={T.blue} onClick={()=>setRoster(c)} style={{flex:1,padding:"8px",fontSize:12}}>Students</Btn>
@@ -7372,7 +7446,7 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
                     <td style={{padding:"12px",fontSize:13,color:T.muted}}>{s.roll}</td>
                     <td style={{padding:"12px",fontSize:13,fontWeight:700,color:s.scored?T.forest:T.muted}}>{s.scored?`${s.average}%`:"—"}</td>
                     <td style={{padding:"12px",fontSize:13,color:!s.att.days?T.muted:s.att.present>=90?T.success:T.warning,fontWeight:600}}>{s.att.days?`${s.att.present}%`:"—"}</td>
-                    <td style={{padding:"12px"}}><Bdg label={s.dues>0?"Pending":"Paid"} color={s.dues>0?T.warning:T.success} bg={s.dues>0?`${T.warning}15`:`${T.success}15`}/></td>
+                    <td style={{padding:"12px"}}>{!s.billed?<span style={{fontSize:13,color:T.muted}}>—</span>:<Bdg label={s.dues>0?"Pending":"Paid"} color={s.dues>0?T.warning:T.success} bg={s.dues>0?`${T.warning}15`:`${T.success}15`}/>}</td>
                     <td style={{padding:"12px"}}><Bdg label={s.status==="active"?"Active":s.status.charAt(0).toUpperCase()+s.status.slice(1)} color={s.status==="active"?T.success:T.muted} bg={s.status==="active"?`${T.success}15`:`${T.muted}15`}/></td>
                     <td style={{padding:"12px",...stickyCol}}><RowActions name={s.name} busy={deleting===s.id} onEdit={()=>setEditing({type:"Student",record:s})} onDelete={()=>removeRow("Student",s)}/></td>
                   </tr>
@@ -8110,7 +8184,13 @@ const TeacherPortal=({user,db,onLogout,onReload,onUser})=>{
         </div>
         <div style={{maxHeight:220,overflowY:"auto",border:`1.5px solid ${T.border}`,borderRadius:10,padding:"6px",marginBottom:14,background:T.paper}}>
           {loadingRoster&&<div style={{padding:"12px",fontSize:13,color:T.muted}}>Loading class list…</div>}
-          {!loadingRoster&&!roster.length&&<div style={{padding:"12px",fontSize:13,color:T.muted}}>No students enrolled in this subject yet.</div>}
+          {/* Enrolling is the office's to do, not a teacher's — the endpoint
+              is admin-only — so the dead end now names who can clear it and
+              where, instead of leaving a teacher staring at an empty list. */}
+          {!loadingRoster&&!roster.length&&<div style={{padding:"12px",fontSize:13,color:T.muted,lineHeight:1.7}}>
+            No students are enrolled in this subject yet, so there is no one to mark.
+            <br/>Ask the office to open <b>Classes</b> and enrol the class into its subjects.
+          </div>}
           {roster.map(r=>(
             <div key={r.id} style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,padding:"6px 8px"}}>
               <div style={{fontSize:13,color:T.ink}}>
@@ -8400,17 +8480,17 @@ const TeacherPortal=({user,db,onLogout,onReload,onUser})=>{
           <div style={{marginBottom:22}}>
             <div style={{fontSize:10,fontWeight:700,color:T.muted,letterSpacing:"1.8px",textTransform:"uppercase",marginBottom:5}}>Welcome back</div>
             <h1 style={{fontFamily:"Georgia,serif",fontSize:32,fontWeight:800,color:T.ink}}>{greeting()}, <em style={{color:T.green,fontStyle:"italic"}}>{teacher.name}!</em></h1>
-            <p style={{color:T.muted,fontSize:14,marginTop:5}}>You teach {teacher.subject} across {count(teacher.classes.length,"class","classes")}.</p>
+            <p style={{color:T.muted,fontSize:14,marginTop:5}}>You teach {teacher.subjectLabel} across {count(teacher.classes.length,"class","classes")}.</p>
           </div>
           <div className="ec-pair" style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:14,marginBottom:22}}>
-            <KPI label="My Classes" value={teacher.classes.length} color={T.forest} icon="▦" sub={teacher.subject}/>
+            <KPI label="My Classes" value={teacher.classes.length} color={T.forest} icon="▦" sub={teacher.subjectLabel}/>
             <KPI label="Students" value={teacher.students} color={T.purple} icon="◈" sub="Total enrolled"/>
             <KPI label="Avg Score" value={`${avgScore}%`} color={T.success} icon="◈" sub="Across your students"/>
             <KPI label="Avg Attendance" value={`${avgAttendance}%`} color={T.blue} icon="◷" sub="Across all classes"/>
           </div>
           <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 280px",gap:18}}>
             <Crd style={{padding:"24px"}}>
-              <div style={{fontSize:14,fontWeight:700,color:T.ink,marginBottom:16}}>My Students — {teacher.subject}</div>
+              <div style={{fontSize:14,fontWeight:700,color:T.ink,marginBottom:16}}>My Students — {teacher.subjectLabel}</div>
               {myStudents.map(s=>{
                 const sub=mySubjectOf(s);
                 return sub?(
@@ -8698,7 +8778,7 @@ const TeacherPortal=({user,db,onLogout,onReload,onUser})=>{
               <Crd style={{padding:"26px",textAlign:"center"}}>
                 <div style={{width:80,height:80,borderRadius:"50%",background:G(T.purple,T.blue),display:"flex",alignItems:"center",justifyContent:"center",fontWeight:800,fontSize:28,color:"#fff",margin:"0 auto 14px"}}>{ini(teacher.name)}</div>
                 <div style={{fontFamily:"Georgia,serif",fontSize:18,fontWeight:700,color:T.ink}}>{teacher.name}</div>
-                <div style={{fontSize:13,color:T.muted,marginTop:4}}>{teacher.subject} Teacher</div>
+                <div style={{fontSize:13,color:T.muted,marginTop:4}}>{teacher.subjects?.length>1?"Teacher":`${teacher.subject} Teacher`}</div>
                 <div style={{display:"flex",justifyContent:"center",gap:8,marginTop:12}}>
                   <Bdg label={count(teacher.classes.length,"Class","Classes")} color={T.forest} bg={`${T.forest}15`}/>
                   <Bdg label={count(teacher.students,"Student")} color={T.purple} bg={`${T.purple}15`}/>
@@ -8706,7 +8786,7 @@ const TeacherPortal=({user,db,onLogout,onReload,onUser})=>{
               </Crd>
               <Crd style={{padding:"22px"}}>
                 <div style={{fontSize:13,fontWeight:700,color:T.ink,marginBottom:12}}>Teaching Info</div>
-                {[["Subject",teacher.subject],["Classes",teacher.classes.join(", ")],["Total Students",teacher.students],["Email",teacher.email],["Phone",teacher.phone]].map(([l,v])=>(
+                {[["Subjects",teacher.subjectLabel],["Classes",teacher.classes.join(", ")],["Total Students",teacher.students],["Email",teacher.email],["Phone",teacher.phone]].map(([l,v])=>(
                   <div key={l} style={{display:"flex",justifyContent:"space-between",padding:"8px 0",borderBottom:`1px solid ${T.border}`}}>
                     <span style={{fontSize:12,color:T.muted}}>{l}</span><span style={{fontSize:12,fontWeight:600,color:T.ink}}>{v}</span>
                   </div>
@@ -8742,6 +8822,15 @@ const TeacherPortal=({user,db,onLogout,onReload,onUser})=>{
 // PARENT PORTAL — FULL FEATURED
 // ═══════════════════════════════════════════════════════════════════
 const PARENT_TABS=["dashboard","attendance","grades","ai","messages","fees","timetable","notices","profile"];
+
+/**
+ * Children this tab has already asked the server to work out insights for.
+ *
+ * Module level on purpose: `onReload` swaps `db` and remounts the portal, so
+ * a `useState` marker would be wiped by the very reload it triggers and the
+ * request would fire again, for ever.
+ */
+const insightsAsked=new Set();
 
 const ParentPortal=({user,db,onLogout,onReload})=>{
   // Repaints this portal when the guardian changes language.
@@ -8785,6 +8874,28 @@ const ParentPortal=({user,db,onLogout,onReload})=>{
     if(!kids.some(k=>k.id===childId))setChildId(kids[0]?.id??null);
   },[kids,childId]);
   const student=kids.find(s=>s.id===childId)||kids[0];
+  /**
+   * Make sure the insight engine has in fact run for this child.
+   *
+   * Insights are a stored table, written only by POST /students/:id/insights
+   * — and nothing in the app ever called it, so for a school set up through
+   * these screens the table stayed empty for good. An empty table reads
+   * exactly like a clean bill of health: this page told a guardian "no
+   * outstanding concerns" and scored the child 100/100 Excellent while two
+   * subjects underneath it sat at 46% and 47%. Silence was being reported as
+   * good news, which is the one thing a worried parent must not be told.
+   *
+   * Marks but no insights means the engine has not run, not that it ran and
+   * found nothing. So run it, then reload. Afterwards an empty list is the
+   * truth and this does nothing.
+   */
+  useEffect(()=>{
+    if(!student?.id||insightsAsked.has(student.id))return;
+    if(!(student.subjects??[]).some(x=>x.score!=null))return;
+    if((student.aiRecs??[]).length)return;
+    insightsAsked.add(student.id);
+    api.students.refreshInsights(student.id).then(()=>onReload?.()).catch(()=>{});
+  },[student,onReload]);
   // Highest-severity concern from the insight engine — drives the AI alert card.
   const topInsight=(student?.aiRecs??[])
     .filter(r=>r.type==="WEAKNESS"||r.type==="ATTENDANCE")
@@ -9246,7 +9357,15 @@ const ParentPortal=({user,db,onLogout,onReload})=>{
             </Crd>
             <div style={{display:"flex",flexDirection:"column",gap:14}}>
               <Crd style={{padding:"24px"}}>
-                <div style={{fontSize:14,fontWeight:700,color:T.ink,marginBottom:14}}>{t("Personalized Recommendations")}</div>
+                <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}>
+                  <div style={{fontSize:14,fontWeight:700,color:T.ink}}>{t("Personalized Recommendations")}</div>
+                  {/* Insights are worked out once and stored, so a term's new
+                      marks do not reach them on their own. */}
+                  <span onClick={()=>{insightsAsked.delete(student.id);api.students.refreshInsights(student.id).then(()=>onReload?.()).catch(()=>{});}}
+                    style={{fontSize:11.5,color:T.green,cursor:"pointer",fontWeight:600}}>{t("Recalculate")}</span>
+                </div>
+                {!student.aiRecs.length&&<p style={{fontSize:12.5,color:T.muted,lineHeight:1.7}}>
+                  {t("Nothing to flag from the marks and attendance recorded so far.")}</p>}
                 {student.aiRecs.map((r,i)=>(
                   <div key={i} style={{padding:"14px",borderRadius:12,background:T.paper,border:`1px solid ${T.border}`,marginBottom:10}}>
                     <div style={{fontSize:11,fontWeight:700,color:T.forest,marginBottom:5,textTransform:"uppercase",letterSpacing:".5px"}}>◈ {r.sub}</div>

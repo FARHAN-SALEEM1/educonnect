@@ -408,6 +408,8 @@ export const toLegacyStudentSummary = (s) => ({
    * they are actually needed: on the detail record.
    */
   dues: s.duesOutstanding ?? 0,
+  /** False until the school issues this child a challan — see the Fees badge. */
+  billed: s.billed ?? false,
   // Empty on a list row by design — toLegacyStudentFull fills it from detail.
   fees: toLegacyFees(s.fees),
   subjects: toLegacySubjects(s.subjects),
@@ -446,6 +448,16 @@ export const toLegacyStudentFull = (s) => ({
   classSize: s.classSize ?? 0,
 });
 
+/**
+ * A list of names as a person would say it: "Urdu", "Urdu and Biology",
+ * "Urdu, Biology and Islamiat".
+ */
+const readList = (names) => {
+  const list = [...new Set(names.filter(Boolean))];
+  if (list.length < 2) return list[0] ?? "";
+  return `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`;
+};
+
 export const toLegacyTeacher = (t) => ({
   id: t.id,
   code: t.code,
@@ -453,6 +465,15 @@ export const toLegacyTeacher = (t) => ({
   email: t.email,
   phone: t.phone,
   subject: t.subject ?? t.subjects?.[0]?.name ?? "—",
+  /**
+   * Everything this teacher takes, not just the first of them.
+   *
+   * `subject` above is `subjects[0]`, so a teacher who takes Islamiat,
+   * Mathematics and Biology was greeted with "You teach Islamiat across 6
+   * classes" and told on her own profile that her subject was Islamiat —
+   * while the list of her students, right underneath, showed all three.
+   */
+  subjectLabel: readList((t.subjects ?? []).map((x) => x?.name ?? x)) || t.subject || "—",
   subjects: t.subjects ?? [],
   instId: t.institute?.id ?? t.instituteId ?? null,
   branch: t.branch ? { id: t.branch.id, name: t.branch.name, code: t.branch.code } : null,
