@@ -47,7 +47,15 @@ export const MessagesScreen = () => {
   const load = useCallback(() => {
     setError(null);
     return api
-      .messages()
+      /*
+       * `box` defaults to "inbox" on the server, which is only what was
+       * received. This screen already draws both sides — a row the signed-in
+       * user sent reads "To <name>" — and the reply below reloads this list,
+       * so without "all" a reply was accepted, stored, and then vanished:
+       * nothing on screen changed and it looked like the send had failed.
+       * The web portal asks for "all" too.
+       */
+      .messages({ box: "all" })
       .then((d: Message[]) => setRows(Array.isArray(d) ? d : []))
       .catch((e) => setError(e?.message ?? "Could not load your messages."))
       .finally(() => setLoading(false));
