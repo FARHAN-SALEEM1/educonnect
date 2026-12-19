@@ -3,7 +3,7 @@ import api from "./api/endpoints.js";
 import { t, tc, tn, useLang, getLang, setLang } from "./i18n.js";
 import { tokens, restoreSession, setSessionExpiredHandler } from "./api/client.js";
 import { useDb, fetchAll } from "./hooks/useDb.js";
-import { timeAgo, toLegacyMessage, toLegacyUser } from "./adapters/legacy.js";
+import { timeAgo, shortDay, toLegacyMessage, toLegacyUser } from "./adapters/legacy.js";
 import { downloadCsv, downloadJson, stamped } from "./utils/download.js";
 import { readImportSheet, IMPORT_COLUMNS, importTemplateRows } from "./utils/csv.js";
 import {
@@ -5942,7 +5942,12 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
           <KPI label="Total Invoiced" value={PKR(stats?.totalInvoiced)} color={T.ink} icon="◑" sub="All periods"/>
           <KPI label="Collected" value={PKR(stats?.collected)} color={T.success} icon="✓" sub={`${stats?.collectionRate??0}% collection rate`}/>
           <KPI label="Outstanding" value={PKR(outstanding)} color={T.warning} icon="⏳" sub="Pending + overdue"/>
-          <KPI label="Overdue" value={PKR(stats?.overdue)} color={T.danger} icon="⚠" sub="Past due date"/>
+          {/* This counts invoices *flagged* overdue, which a school does
+              deliberately because flagging can carry its late fee. Labelling
+              it "Past due date" read as a statement about the calendar: 300
+              challans nine days past their date, and a school owner told
+              Rs. 0 was overdue. The Actions card says how many are waiting. */}
+          <KPI label="Overdue" value={PKR(stats?.overdue)} color={T.danger} icon="⚠" sub="Flagged overdue"/>
         </div>
 
         <div style={{display:"grid",gridTemplateColumns:"1fr 300px",gap:18}}>
@@ -5999,7 +6004,10 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
                           </div>
                         )}
                       </td>
-                      <td style={{padding:"12px",fontSize:13,color:T.muted}}>{f.dueDate?new Date(f.dueDate).getUTCDate():"—"}</td>
+                      {/* The day of the month on its own — a bare "10" beside
+                          an amount — left the office guessing whether that was
+                          a date, a count or a rupee figure. */}
+                      <td style={{padding:"12px",fontSize:13,color:T.muted}}>{shortDay(f.dueDate)??"—"}</td>
                       <td style={{padding:"12px",fontSize:13,color:T.muted}}>{f.paidAt?new Date(f.paidAt).toLocaleDateString(undefined,{month:"short",day:"numeric"}):"—"}</td>
                       <td style={{padding:"12px"}}><Bdg label={st==="paid"?"✓ Paid":st==="overdue"?"⚠ Overdue":"⏳ Pending"} color={c} bg={`${c}15`}/></td>
                       <td style={{padding:"12px",whiteSpace:"nowrap",...stickyCol}}>
@@ -6058,6 +6066,16 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
               <div style={{fontSize:13,fontWeight:700,color:T.ink,marginBottom:12}}>Actions</div>
               <Btn out color={T.forest} full onClick={()=>setGenOpen(true)} style={{marginBottom:8,padding:"9px",fontSize:12}}>Generate Invoices</Btn>
               <Btn out color={T.warning} full onClick={overdue} disabled={busy==="overdue"} style={{marginBottom:8,padding:"9px",fontSize:12}}>{busy==="overdue"?"Updating…":"Flag Overdue"}</Btn>
+              {(()=>{
+                // Pending in this period with the due day behind us. The same
+                // test the server applies, so the count matches what pressing
+                // the button above would actually change.
+                const today=new Date(); today.setHours(0,0,0,0);
+                const waiting=invoices.filter(i=>i.status==="PENDING"&&i.dueDate&&new Date(i.dueDate)<today).length;
+                if(!waiting)return null;
+                return <div style={{fontSize:11.5,color:T.warning,marginTop:-4,marginBottom:10,lineHeight:1.6}}>
+                  {count(waiting,"invoice")} in {period} {waiting===1?"is":"are"} past the due date and still pending.</div>;
+              })()}
               <Btn out color={T.purple} full onClick={remind} disabled={busy==="remind"} style={{marginBottom:8,padding:"9px",fontSize:12}}>{busy==="remind"?"Sending…":"Send Fee Reminders"}</Btn>
               <Btn out color={T.blue} full onClick={exportCsv} style={{marginBottom:8,padding:"9px",fontSize:12}}>Download Fee Report</Btn>
             </Crd>
@@ -7724,7 +7742,7 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
                   </div>
                   {replyNote&&<div style={{background:`${T.success}12`,color:T.success,padding:"10px 26px",fontSize:13,fontWeight:600,border:`1px solid ${T.success}30`}}>{replyNote}</div>}
                   <div style={{padding:"16px 26px",borderTop:`1px solid ${T.border}`,display:"flex",gap:10}}>
-                    <input value={reply} onChange={e=>setReply(e.target.value)} onKeyDown={e=>e.key==="Enter"&&sendAdminReply()} placeholder={`Reply to ${selMsg.from}…`} style={{flex:1,background:T.paper,border:`1.5px solid ${T.border}`,borderRadius:10,padding:"10px 16px",color:T.ink,fontSize:13,outline:"none"}}/>
+                    <input value={reply} onChange={e=>setReply(e.target.value)} onKeyDown={e=>e.key==="Enter"&&sendAdminReply()} placeholder={`Reply to ${selMsg.fromId===user.id?selMsg.to:selMsg.from}…`} style={{flex:1,background:T.paper,border:`1.5px solid ${T.border}`,borderRadius:10,padding:"10px 16px",color:T.ink,fontSize:13,outline:"none"}}/>
                     <Btn onClick={sendAdminReply} disabled={!reply.trim()||replyBusy}>{replyBusy?"Sending…":"Send"}</Btn>
                   </div>
                 </>
@@ -8739,7 +8757,7 @@ const TeacherPortal=({user,db,onLogout,onReload,onUser})=>{
                   </div>
                   {replySent&&<div style={{background:`${T.success}12`,color:T.success,padding:"10px 26px",fontSize:13,fontWeight:600,border:`1px solid ${T.success}30`}}>{replySent}</div>}
                   <div style={{padding:"16px 26px",borderTop:`1px solid ${T.border}`,display:"flex",gap:10}}>
-                    <input value={reply} onChange={e=>setReply(e.target.value)} onKeyDown={e=>e.key==="Enter"&&sendReply()} placeholder={`Reply to ${selMsg.from}…`} style={{flex:1,background:T.paper,border:`1.5px solid ${T.border}`,borderRadius:10,padding:"10px 16px",color:T.ink,fontSize:13,outline:"none"}}/>
+                    <input value={reply} onChange={e=>setReply(e.target.value)} onKeyDown={e=>e.key==="Enter"&&sendReply()} placeholder={`Reply to ${selMsg.fromId===user.id?selMsg.to:selMsg.from}…`} style={{flex:1,background:T.paper,border:`1.5px solid ${T.border}`,borderRadius:10,padding:"10px 16px",color:T.ink,fontSize:13,outline:"none"}}/>
                     <Btn onClick={sendReply} disabled={!reply.trim()||replyBusy}>{replyBusy?"Sending…":"Send"}</Btn>
                   </div>
                 </>
@@ -9549,7 +9567,7 @@ const ParentPortal=({user,db,onLogout,onReload})=>{
                   </div>
                   {sent&&<div style={{background:`${T.success}12`,color:T.success,padding:"10px 26px",fontSize:13,fontWeight:600,border:`1px solid ${T.success}30`}}>✓ Reply sent successfully</div>}
                   <div style={{padding:"16px 26px",borderTop:`1px solid ${T.border}`,display:"flex",gap:10}}>
-                    <input value={reply} onChange={e=>setReply(e.target.value)} onKeyDown={e=>e.key==="Enter"&&sendReply()} placeholder={`Reply to ${selMsg.from}…`} style={{flex:1,background:T.paper,border:`1.5px solid ${T.border}`,borderRadius:10,padding:"10px 16px",color:T.ink,fontSize:13,outline:"none",transition:"border-color .15s"}} onFocus={e=>e.target.style.borderColor=T.forest} onBlur={e=>e.target.style.borderColor=T.border}/>
+                    <input value={reply} onChange={e=>setReply(e.target.value)} onKeyDown={e=>e.key==="Enter"&&sendReply()} placeholder={`Reply to ${selMsg.fromId===user.id?selMsg.to:selMsg.from}…`} style={{flex:1,background:T.paper,border:`1.5px solid ${T.border}`,borderRadius:10,padding:"10px 16px",color:T.ink,fontSize:13,outline:"none",transition:"border-color .15s"}} onFocus={e=>e.target.style.borderColor=T.forest} onBlur={e=>e.target.style.borderColor=T.border}/>
                     <Btn onClick={sendReply}>{t("Send")}</Btn>
                   </div>
                 </>

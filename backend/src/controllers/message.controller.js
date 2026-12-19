@@ -17,10 +17,16 @@ const withRoleLabel = async (message) => {
     if (user.role === "TEACHER") {
       const teacher = await prisma.teacher.findFirst({
         where: { userId: user.id },
-        include: { subjects: { select: { name: true }, take: 1 } },
+        include: { subjects: { select: { name: true }, take: 2 } },
       });
-      const subject = teacher?.subjects[0]?.name;
-      return subject ? `${subject} Teacher` : "Teacher";
+      // Named only when there is one to name. This took the first of however
+      // many a teacher has, so someone who takes Islamiat, Mathematics and
+      // Biology was signed "Islamiat Teacher" on a message about Biology —
+      // and which of the three it picked was down to row order. Two are
+      // fetched to tell "one" from "more than one"; listing them all would
+      // not fit the line this sits on.
+      const subjects = teacher?.subjects ?? [];
+      return subjects.length === 1 ? `${subjects[0].name} Teacher` : "Teacher";
     }
     if (user.role === "ADMIN") return "School Office";
     if (user.role === "PARENT") return "Parent";

@@ -24,6 +24,23 @@ export const shortDate = (value) => {
   return `${MONTHS[d.getMonth()]} ${d.getDate()}`;
 };
 
+/**
+ * "2026-12-10T00:00:00Z" → "Dec 10", for a value that is a day rather than
+ * a moment.
+ *
+ * A due date is stored at midnight UTC, and `shortDate` reads the clock in
+ * whatever zone the browser sits in — so west of Greenwich a challan due on
+ * the 10th was shown to the family as the 9th, while the office's own Fees
+ * table, which read it in UTC, said the 10th. One invoice, two dates, and
+ * the late-fee rule keyed to the later of them.
+ */
+export const shortDay = (value) => {
+  if (!value) return null;
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return null;
+  return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
+};
+
 /** "2026-03-12T…" → "2026-03-12" */
 export const isoDate = (value) => (value ? new Date(value).toISOString().slice(0, 10) : null);
 
@@ -167,7 +184,7 @@ export const toLegacyFees = (input = []) => {
     amt: f.amount - (f.discount ?? 0) + (f.lateFee ?? 0),
     status: (f.status || "").toLowerCase(),
     date: f.paidAt ? shortDate(f.paidAt) : null,
-    dueDate: shortDate(f.dueDate),
+    dueDate: shortDay(f.dueDate),
     method: f.method ?? null,
     // Kept alongside `amt` so a breakdown can say why the payable differs from
     // the heads it lists, instead of quietly showing two totals.
