@@ -33,6 +33,9 @@ type Dash = {
   }>;
 };
 
+/** Children already sent for an insight run, kept across reloads. */
+const asked = new Set<string>();
+
 export default function ParentDashboard() {
   const { user, signOut } = useSession();
   const { child } = useChild();
@@ -53,6 +56,7 @@ export default function ParentDashboard() {
     load();
   }, [load]);
 
+
   const row = data?.children.find((c) => c.id === child?.id) ?? data?.children[0];
 
   /**
@@ -63,6 +67,24 @@ export default function ParentDashboard() {
    */
   const insights = row?.insights ?? [];
   const marked = hasAnyMark(row?.subjects ?? []);
+
+  /**
+   * Make sure the insight engine has in fact run for this child.
+   *
+   * Marks but no insights means it has not run, not that it ran and found
+   * nothing — and an empty list is drawn as "Nothing flagged" beside a score
+   * of 100, so the silence would reach a guardian as good news. Matches the
+   * web portal.
+   */
+  useEffect(() => {
+    if (!row?.id || asked.has(row.id)) return;
+    if (!hasAnyMark(row.subjects ?? []) || (row.insights ?? []).length) return;
+    asked.add(row.id);
+    api
+      .refreshInsights(row.id)
+      .then(() => load())
+      .catch(() => {});
+  }, [row, load]);
   const score = aiScoreFrom(insights, marked);
   const label = aiScoreLabel(score);
   const projected = projectedAverage(row?.subjects ?? []);

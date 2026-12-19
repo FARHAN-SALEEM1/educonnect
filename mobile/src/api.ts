@@ -287,6 +287,14 @@ export const api = {
 
   // ── the screens ──────────────────────────────────────────────────
   parentDashboard: () => call("GET", "/dashboard/parent"),
+  /**
+   * Work out this child's insights now.
+   *
+   * Insights are a stored table and only this call writes it, so until
+   * something asks, a marked child comes back with an empty list — which the
+   * screens cannot tell apart from a clean bill of health.
+   */
+  refreshInsights: (studentId: string) => call("POST", `/students/${studentId}/insights`),
   teacherDashboard: () => call("GET", "/dashboard/teacher"),
   myChildren: () => call("GET", "/parents/me/children"),
   myClasses: () => call("GET", "/teachers/me/classes"),

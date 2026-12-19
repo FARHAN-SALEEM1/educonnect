@@ -208,7 +208,16 @@ export const toLegacySubjects = (subjects = []) =>
      */
     scored: s.score !== null && s.score !== undefined,
     score: s.score ?? 0,
-    prev: s.previousScore ?? s.score ?? 0,
+    /**
+     * Last term's roll-up for this subject, or null when there is no term
+     * behind this one.
+     *
+     * It used to fall back to the current score, which invented a figure for
+     * a term that never happened: a first-term child was shown "Previous:
+     * 85.8%" beside a current 85.8%, and opening the row read "Change from
+     * last test: -0%" in red. A number nobody recorded is not a number.
+     */
+    prev: s.previousScore ?? null,
     grade: s.grade ?? "—",
     teacher: s.teacher ?? "Unassigned",
     // Identity, not the display name — two staff can share a name, and the

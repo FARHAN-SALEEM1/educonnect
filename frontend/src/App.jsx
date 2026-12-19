@@ -1,4 +1,4 @@
-import { Fragment, useState, useEffect, useId, useMemo, useReducer } from "react";
+import { Fragment, useState, useEffect, useId, useMemo, useReducer, useRef } from "react";
 import api from "./api/endpoints.js";
 import { t, tc, tn, useLang, getLang, setLang } from "./i18n.js";
 import { tokens, restoreSession, setSessionExpiredHandler } from "./api/client.js";
@@ -309,8 +309,18 @@ const Bdg=({label,color,bg,style={}})=>(
  * three portals: your own words on the right, theirs on the left.
  */
 const MessageThread=({root,meId})=>{
+  const turns=root?[root,...(root.replies??[])]:[];
+  /**
+   * Keep the newest turn in view.
+   *
+   * The pane scrolls, and it opened at the top. A guardian who sent a reply
+   * watched their own words land below the fold: the box cleared, nothing
+   * visible changed, and the obvious conclusion was that it had not gone.
+   * Three portals share this component, and all three read that way.
+   */
+  const foot=useRef(null);
+  useEffect(()=>{foot.current?.scrollIntoView({block:"end"});},[root?.id,turns.length]);
   if(!root)return null;
-  const turns=[root,...(root.replies??[])];
   return(
     <div style={{display:"flex",flexDirection:"column",gap:14}}>
       {turns.map((m,i)=>{
@@ -327,6 +337,7 @@ const MessageThread=({root,meId})=>{
           </div>
         );
       })}
+      <div ref={foot}/>
     </div>
   );
 };
@@ -8842,7 +8853,47 @@ const ParentPortal=({user,db,onLogout,onReload})=>{
   const[selMsg,setSelMsg]=useState(db.messages[0]);
   const[msgs,setMsgs]=useState(db.messages);
   // Keep the local copy in step when the parent reloads db after a mutation.
-  useEffect(()=>{setMsgs(db.messages);setSelMsg(m=>db.messages.find(x=>x.id===m?.id)||db.messages[0]);},[db.messages]);
+  /**
+   * A reload must not close the thread that is open.
+   *
+   * This swapped the open message for the list's copy of itself on every
+   * reload — and the list carries a reply count, never the replies. Sending
+   * a reply ends in `onReload()`, so the thread fetched one line earlier was
+   * thrown out before it could be drawn and a guardian watched their own
+   * reply vanish. The list is only fallen back on when the open message is
+   * no longer there. The admin and teacher portals never had this effect,
+   * which is why replies showed for them and not here.
+   */
+  useEffect(()=>{
+    setMsgs(db.messages);
+    setSelMsg(m=>(m&&db.messages.some(x=>x.id===m.id))?m:db.messages[0]);
+  },[db.messages]);
+
+  /**
+   * Fetch the thread behind whatever is open.
+   *
+   * Clicking a message already does this, but the portal opens on
+   * `db.messages[0]`, taken straight from the list, which carries a reply
+   * count and no replies. When the newest message is the guardian's own
+   * reply, that opened as a lone "Re: …" with the teacher's message, the one
+   * it answers, nowhere on screen. Replies hang off the root, so the root is
+   * what gets asked for.
+   *
+   * Tracked by id rather than by looking for a `replies` array: the adapter
+   * always sets one, so nothing in the object tells an enriched thread from
+   * a bare list row.
+   */
+  const threadsFetched=useRef(new Set());
+  useEffect(()=>{
+    const root=selMsg?.parentId??selMsg?.id;
+    if(!root||threadsFetched.current.has(root))return;
+    threadsFetched.current.add(root);
+    let gone=false;
+    api.messages.get(root)
+      .then(full=>{if(!gone)setSelMsg(toLegacyMessage(full,user.id));})
+      .catch(()=>{/* the single message still reads fine on its own */});
+    return()=>{gone=true;};
+  },[selMsg,user.id]);
   /**
    * Same split as the other portals. The list arrives as `box=all`, so without
    * this a parent's own reply was listed in their Inbox as though a teacher had
@@ -9262,15 +9313,25 @@ const ParentPortal=({user,db,onLogout,onReload})=>{
                       <span style={{fontSize:11,color:T.muted}}>{s.teacher}</span>
                     </div>
                     <div style={{display:"flex",gap:10,alignItems:"center"}}>
-                      <span style={{fontSize:12,color:s.pred>s.score?T.success:T.danger,fontWeight:700}}>{s.pred>s.score?"↑":"↓"} {s.pred}%</span>
+                      {/* The prediction is rounded and the score is not, so
+                          comparing them outright painted pure rounding noise:
+                          85.8 against a predicted 86 went up in green, 73.3
+                          against 73 went down in red. Under a point either way
+                          is the same mark. */}
+                      {(()=>{const d=s.pred-s.score, flat=Math.abs(d)<1;
+                        const col=flat?T.muted:d>0?T.success:T.danger;
+                        return <span style={{fontSize:12,color:col,fontWeight:700}}>
+                          {flat?"→":d>0?"↑":"↓"} {s.pred}%</span>;})()}
                       <Bdg label={s.grade} color={gc(s.grade)} bg={`${gc(s.grade)}15`}/>
                     </div>
                   </div>
                   <Bar val={s.score} color={s.color} delay={i*70}/>
-                  <span style={{fontSize:11,color:T.muted,marginTop:4,display:"block"}}>{s.scored?`${s.score}/100`:t("No marks recorded yet")} · Previous: {s.prev}%</span>
+                  <span style={{fontSize:11,color:T.muted,marginTop:4,display:"block"}}>{s.scored?`${s.score}/100`:t("No marks recorded yet")}{s.prev!=null?` · Previous: ${s.prev}%`:""}</span>
                   {selSub===i&&(
                     <div style={{marginTop:12,padding:"12px 14px",background:T.paper,borderRadius:10,fontSize:13,color:T.muted,lineHeight:1.7,border:`1px solid ${T.border}`}}>
-                      Change from last test: <b style={{color:s.score>s.prev?T.success:T.danger}}>{s.score>s.prev?"+":"-"}{Math.abs(s.score-s.prev)}%</b> · Predicted next: <b style={{color:T.forest}}>{s.pred}%</b>
+                      {s.prev!=null&&<>Change from last term: <b style={{color:s.score>s.prev?T.success:s.score<s.prev?T.danger:T.muted}}>
+                        {s.score>s.prev?"+":""}{Math.round((s.score-s.prev)*10)/10}%</b> · </>}
+                      Predicted next: <b style={{color:T.forest}}>{s.pred}%</b>
                     </div>
                   )}
                 </div>
@@ -9351,7 +9412,9 @@ const ParentPortal=({user,db,onLogout,onReload})=>{
                   <div style={{width:36,height:36,borderRadius:10,background:`${s.color}18`,display:"flex",alignItems:"center",justifyContent:"center",fontSize:11,fontWeight:800,color:s.color,flexShrink:0}}>{s.grade}</div>
                   <div style={{flex:1}}><div style={{fontSize:13,fontWeight:600,color:T.ink}}>{s.name}</div><div style={{fontSize:11,color:T.muted}}>Now: {s.score}%</div></div>
                   <div style={{textAlign:"right"}}><div style={{fontFamily:"Georgia,serif",fontSize:20,fontWeight:800,color:s.pred>s.score?T.success:T.danger}}>{s.pred}%</div><div style={{fontSize:10,color:T.muted}}>{t("Predicted")}</div></div>
-                  <span style={{fontSize:18,color:s.pred>s.score?T.success:T.danger,fontWeight:700}}>{s.pred>s.score?"↑":"↓"}</span>
+                  {(()=>{const d=s.pred-s.score, flat=Math.abs(d)<1;
+                    return <span style={{fontSize:18,color:flat?T.muted:d>0?T.success:T.danger,fontWeight:700}}>
+                      {flat?"→":d>0?"↑":"↓"}</span>;})()}
                 </div>
               ))}
             </Crd>
@@ -9393,7 +9456,11 @@ const ParentPortal=({user,db,onLogout,onReload})=>{
                 const subs=student.subjects;
                 if(!subs.length)return null;
                 const mean=a=>a.length?Math.round(a.reduce((x,y)=>x+y,0)/a.length):0;
-                const prev=mean(subs.map(s=>s.prev)),cur=mean(subs.map(s=>s.score));
+                // Only subjects that have a term behind them can be compared;
+                // with none, there is no trend to draw and the card stays away.
+                const past=subs.filter(x=>x.prev!=null);
+                if(!past.length)return null;
+                const prev=mean(past.map(s=>s.prev)),cur=mean(past.map(s=>s.score));
                 const delta=cur-prev;
                 const col=delta>0?T.success:delta<0?T.danger:T.muted;
                 return(
