@@ -148,7 +148,16 @@ const parse = async (res: Response) => {
   if (!res.ok) {
     throw new ApiError(res.status, body?.message ?? `Request failed (${res.status})`, body?.errors);
   }
-  return body?.data ?? null;
+  const data = body?.data ?? null;
+  /*
+   * Keep `meta` reachable, as the web client does. A paginated list needs
+   * `meta.total` to tell a complete answer from the first page of one, and
+   * dropping it here left every caller unable to know the difference.
+   */
+  if (body?.meta && data && typeof data === "object") {
+    return Object.assign(Array.isArray(data) ? [...data] : { ...data }, { meta: body.meta });
+  }
+  return data;
 };
 
 /**
@@ -218,6 +227,30 @@ const query = (params?: Record<string, unknown>) => {
   return q ? `?${q}` : "";
 };
 
+/** Rows per request while paging. The server caps a page at 200. */
+const PAGE = 100;
+
+/**
+ * Every page of a paginated list, concatenated.
+ *
+ * Stops on the first page that comes back empty or in an unexpected shape, so
+ * a server that disagrees about `meta.total` ends the loop instead of running
+ * it forever.
+ */
+const listAll = async (path: string, params?: Record<string, unknown>) => {
+  const first: any = await call("GET", path + query({ ...params, page: 1, limit: PAGE }));
+  if (!Array.isArray(first)) return first;
+  const rows = [...first];
+  // Narrowing to any[] above hides the meta the parser attached to it.
+  const total: number = (first as { meta?: { total?: number } }).meta?.total ?? rows.length;
+  for (let page = 2; rows.length < total; page += 1) {
+    const next: any = await call("GET", path + query({ ...params, page, limit: PAGE }));
+    if (!Array.isArray(next) || next.length === 0) break;
+    rows.push(...next);
+  }
+  return rows;
+};
+
 export const api = {
   async login(email: string, password: string) {
     let res: Response;
@@ -257,11 +290,20 @@ export const api = {
   teacherDashboard: () => call("GET", "/dashboard/teacher"),
   myChildren: () => call("GET", "/parents/me/children"),
   myClasses: () => call("GET", "/teachers/me/classes"),
-  notices: () => call("GET", "/notices"),
-  messages: (params?: Record<string, unknown>) => call("GET", "/messages" + query(params)),
+  /*
+   * Paginated lists, fetched whole.
+   *
+   * The server answers 25 rows unless asked for more. The app asked for none
+   * and showed what came back, so a parent past their twenty-fifth message,
+   * or a school past its twenty-fifth notice, was shown a prefix of the list
+   * with nothing to say so and no way to reach the rest. The web portal has
+   * always paged through these.
+   */
+  notices: (params?: Record<string, unknown>) => listAll("/notices", params),
+  messages: (params?: Record<string, unknown>) => listAll("/messages", params),
   sendMessage: (payload: unknown) => call("POST", "/messages", payload),
   contacts: () => call("GET", "/messages/contacts"),
-  fees: (params?: Record<string, unknown>) => call("GET", "/fees" + query(params)),
+  fees: (params?: Record<string, unknown>) => listAll("/fees", params),
   attendance: (params?: Record<string, unknown>) => call("GET", "/attendance" + query(params)),
   register: (grade: string, section: string, date: string) =>
     call("GET", "/attendance/register" + query({ grade, section, date })),
