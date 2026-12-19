@@ -304,7 +304,9 @@ export const api = {
   sendMessage: (payload: unknown) => call("POST", "/messages", payload),
   contacts: () => call("GET", "/messages/contacts"),
   fees: (params?: Record<string, unknown>) => listAll("/fees", params),
-  attendance: (params?: Record<string, unknown>) => call("GET", "/attendance" + query(params)),
+  /* Paginated too (the register runs to thousands of rows across a term), so
+     it pages like the lists above rather than quietly answering with 25. */
+  attendance: (params?: Record<string, unknown>) => listAll("/attendance", params),
   register: (grade: string, section: string, date: string) =>
     call("GET", "/attendance/register" + query({ grade, section, date })),
   markAttendance: (date: string, records: unknown[]) =>
