@@ -1,6 +1,7 @@
 import { prisma } from "../config/prisma.js";
 import { readSessionId, sessionFilter } from "./session.service.js";
 import { attendanceSummary, predictScore } from "../utils/academics.js";
+import { gradingFor } from "../utils/grading.js";
 
 /**
  * Rule-based insight engine behind the parent portal's "AI Insights" tab.
@@ -12,7 +13,8 @@ import { attendanceSummary, predictScore } from "../utils/academics.js";
  *
  * Rules:
  *  1. Declining subject      — score dropped ≥ 5 points term-over-term
- *  2. Weak subject           — score below 60
+ *  2. Failing subject        — score below the school's own pass mark
+ *  2b. Weak subject          — passing, but under 60
  *  3. Consecutive poor marks — last 3 assessments all under 60%
  *  4. Strong subject         — score ≥ 90
  *  5. Improving subject      — score rose ≥ 5 points
@@ -25,9 +27,30 @@ export async function generateInsightsForStudent(studentId) {
   // The school this student belongs to, so the year can be read from it.
   const owner = await prisma.student.findUnique({
     where: { id: studentId },
-    select: { instituteId: true },
+    select: {
+      instituteId: true,
+      institute: { select: { gradingSettings: true } },
+    },
   });
   const sessionId = await readSessionId(owner?.instituteId);
+
+  /**
+   * What passing means at this school, not what it means here.
+   *
+   * This engine used to call 60 "the pass benchmark" in the words it showed
+   * a parent. The pass mark is the school's to set and defaults to 33, the
+   * figure most Pakistani boards use — so a child at 47% was told in the
+   * portal that they were below the pass mark while the result card for that
+   * same subject, counting correctly, printed Pass. One of the two screens
+   * had to be wrong, and it was this one.
+   *
+   * 60 was still worth keeping. It is the mark below which a subject is
+   * worth a parent's attention even though nobody has failed, which is a
+   * useful thing to say and a different thing from failing. So the rule is
+   * now two rules that name what they actually mean.
+   */
+  const { passingPercentage } = gradingFor(owner?.institute);
+  const WEAK = 60;
 
   const student = await prisma.student.findUnique({
     where: { id: studentId },
@@ -67,26 +90,35 @@ export async function generateInsightsForStudent(studentId) {
       });
     }
 
-    // Rule 2 — weak subject
-    if (currentScore < 60) {
+    // Rule 2 — below the school's pass mark: the subject is being failed
+    if (currentScore < passingPercentage) {
       insights.push({
         studentId,
         subjectId: subject.id,
         type: "WEAKNESS",
         severity: SEVERITY.ACTION,
-        message: `${subject.name} is at ${Math.round(currentScore)}%, below the 60% pass benchmark. Extra coaching is strongly recommended.`,
+        message: `${subject.name} is at ${Math.round(currentScore)}%, below the school's ${Math.round(passingPercentage)}% pass mark. This subject is being failed — please speak to the class teacher.`,
+      });
+    // Rule 2b — passing, but low enough to be worth saying out loud
+    } else if (currentScore < WEAK) {
+      insights.push({
+        studentId,
+        subjectId: subject.id,
+        type: "WEAKNESS",
+        severity: SEVERITY.ACTION,
+        message: `${subject.name} is at ${Math.round(currentScore)}%. That is a pass, but it is well under ${WEAK}% — extra coaching is strongly recommended.`,
       });
     }
 
     // Rule 3 — three consecutive poor assessments
     const recent = assessments.slice(0, 3);
-    if (recent.length === 3 && recent.every((a) => a.total > 0 && (a.obtained / a.total) * 100 < 60)) {
+    if (recent.length === 3 && recent.every((a) => a.total > 0 && (a.obtained / a.total) * 100 < WEAK)) {
       insights.push({
         studentId,
         subjectId: subject.id,
         type: "WEAKNESS",
         severity: SEVERITY.WATCH,
-        message: `The last 3 ${subject.name} assessments were all under 60%. This looks like a topic gap rather than a one-off — review the recent syllabus with the teacher.`,
+        message: `The last 3 ${subject.name} assessments were all under ${WEAK}%. This looks like a topic gap rather than a one-off — review the recent syllabus with the teacher.`,
       });
     }
 

@@ -483,7 +483,23 @@ const scrollRows = { width: "max-content", minWidth: "100%" };
 const stickyCol = { position: "sticky", right: 0, background: T.card, zIndex: 1 };
 const stickyHead = { ...stickyCol, zIndex: 2 };
 
-const Modal=({title,onClose,children,width=500})=>(
+/**
+ * Every dialog in the app is one of these — eighteen of them — and none
+ * closed on Escape. A fee challan opened over the table could only be left
+ * by finding the × or the Cancel button, which for anyone working by
+ * keyboard meant tabbing through the whole dialog to get out of it.
+ *
+ * Escape only. A click on the dark backdrop is not treated as closing,
+ * because most of these hold a half-filled form and a stray click beside it
+ * would throw the typing away.
+ */
+const Modal=({title,onClose,children,width=500})=>{
+  useEffect(()=>{
+    const onKey=e=>{if(e.key==="Escape")onClose?.();};
+    window.addEventListener("keydown",onKey);
+    return()=>window.removeEventListener("keydown",onKey);
+  },[onClose]);
+  return(
   <div style={{position:"fixed",inset:0,background:"rgba(15,23,42,.55)",zIndex:2000,display:"flex",alignItems:"center",justifyContent:"center",animation:"fadeIn .2s"}} onClick={e=>e.target===e.currentTarget&&onClose()}>
     <div style={{background:T.card,borderRadius:22,width,maxWidth:"94vw",maxHeight:"88vh",overflowY:"auto",boxShadow:"0 32px 80px rgba(0,0,0,.28)",animation:"scaleIn .2s"}}>
       <div style={{padding:"24px 28px 0",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
@@ -493,7 +509,8 @@ const Modal=({title,onClose,children,width=500})=>(
       <div style={{padding:"18px 28px 28px"}}>{children}</div>
     </div>
   </div>
-);
+  );
+};
 const SecHead=({pre,title,action})=>(
   <div className="ec-sechead" style={{display:"flex",justifyContent:"space-between",alignItems:"flex-end",marginBottom:24,animation:"fadeUp .35s ease"}}>
     <div>
