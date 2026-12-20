@@ -575,4 +575,7 @@ export const toLegacyNotice = (n) => ({
   // Who posted it, so a teacher's board can offer Edit on their own notices
   // only. The backend refuses the rest either way.
   authorId: n.createdBy?.id ?? null,
+  // The roles it went to; empty means everyone. Dropped here before, so a
+  // board could not tell a notice sent to parents from one sent to staff.
+  audience: n.audience ?? [],
 });

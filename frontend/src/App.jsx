@@ -1427,6 +1427,19 @@ const useCloseOnTab=(tab,...close)=>{
   fns.current=close;
   useEffect(()=>{fns.current.forEach(f=>f?.(null));},[tab]);
 };
+/**
+ * Who a notice went to, for the boards whose readers can post one.
+ *
+ * The composer asks for an audience and the board said nothing about it, so
+ * a notice meant for parents and one meant for staff looked identical after
+ * posting — pick the wrong one and nothing on screen would ever tell you.
+ * A parent's board does not show this: they only ever see their own.
+ */
+const audienceLabel=(roles)=>{
+  if(!roles?.length)return "Everyone";
+  const say={PARENT:"Parents",TEACHER:"Teachers",ADMIN:"Admins"};
+  return `${roles.map(r=>say[r]??r).join(" and ")} only`;
+};
 const useHashTab=(fallback,valid)=>{
   const rawHash=()=>window.location.hash.replace(/^#\/?/,"").split("?")[0];
   const read=()=>{
@@ -7844,7 +7857,10 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
             {notices.map(n=>(
               <Crd key={n.id} style={{padding:"24px"}}>
                 <div style={{display:"flex",justifyContent:"space-between",marginBottom:10}}>
-                  <Bdg label={t(n.cat)} color={catC(n.cat)} bg={`${catC(n.cat)}15`}/>
+                  <div style={{display:"flex",gap:6,alignItems:"center"}}>
+                    <Bdg label={t(n.cat)} color={catC(n.cat)} bg={`${catC(n.cat)}15`}/>
+                    <Bdg label={audienceLabel(n.audience)} color={T.muted} bg={`${T.muted}12`}/>
+                  </div>
                   <span style={{fontSize:12,color:T.muted}}>{n.date}</span>
                 </div>
                 <div style={{fontFamily:"Georgia,serif",fontSize:16,fontWeight:700,color:T.ink,marginBottom:8,lineHeight:1.3}}>{n.title}</div>
@@ -8869,6 +8885,7 @@ const TeacherPortal=({user,db,onLogout,onReload,onUser})=>{
                   <p style={{fontSize:13,color:T.muted,lineHeight:1.7}}>{n.body}</p>
                   <div style={{display:"flex",gap:10,alignItems:"center",marginTop:14}}>
                     <span style={{fontSize:12,color:T.muted}}>{mine?"Posted by you":n.author?`Posted by ${n.author}`:""}</span>
+                    <Bdg label={audienceLabel(n.audience)} color={T.muted} bg={`${T.muted}12`}/>
                     {mine&&(
                       <span {...pressable(()=>setNoticeModal(n),`Open notice: ${n.title}`)} style={{cursor:"pointer",marginLeft:"auto"}}>
                         <Bdg label="Edit" color={T.forest} bg={`${T.forest}15`}/>
