@@ -44,10 +44,22 @@ const keystore = {
   async get() {
     if (!this.available) return this.memory;
     try {
-      return await SecureStore.getItemAsync(REFRESH_KEY);
+      const stored = await SecureStore.getItemAsync(REFRESH_KEY);
+      if (stored) return stored;
     } catch {
-      return null;
+      // Fall through: a keystore that cannot be read is the same to us as a
+      // keystore that could not be written.
     }
+    /**
+     * The memory fallback `set` leaves behind, which this used to ignore.
+     *
+     * On a phone whose keystore refuses the write, `set` keeps the token
+     * here and promises the session lasts until the app closes. It did not:
+     * every read went to the keystore, found nothing, and returned null, so
+     * the first refresh after the access token expired signed the reader out
+     * mid-use. On a working phone this is null and nothing changes.
+     */
+    return this.memory;
   },
   async set(value: string) {
     if (!this.available) {
