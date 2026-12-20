@@ -104,7 +104,12 @@ export const MessagesScreen = () => {
       onRefresh={load}
     >
       {!rows?.length ? (
-        <Empty text="No messages yet. Anything the school sends you appears here." />
+        /*
+          "the school" was written for the guardian's side of this screen,
+          which both portals share. A teacher's post comes from the office
+          and from parents alike, so the wording names neither.
+        */
+        <Empty text="No messages yet. Anything sent to you appears here." />
       ) : (
         rows.map((m) => {
           const mine = m.senderId === user?.id;

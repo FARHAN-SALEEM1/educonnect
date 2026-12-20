@@ -72,7 +72,14 @@ export const NoticesScreen = () => {
   return (
     <Screen title="Notice Board" loading={loading} error={error} onRefresh={load}>
       {!rows?.length ? (
-        <Empty text="The school has not posted any notices yet." />
+        /*
+          Not "the school has not posted any notices", which this screen
+          cannot know. A notice carries the roles it was sent to, and the
+          API only ever hands over the ones meant for whoever is signed in.
+          A teacher reading an empty board under the old wording would have
+          told a parent the school had posted nothing, on a day it had.
+        */
+        <Empty text="Nothing on the board for you right now." />
       ) : (
         <>
           {pinned.map(card)}
