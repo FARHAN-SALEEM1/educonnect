@@ -3,6 +3,7 @@ import { StyleSheet, Text, View } from "react-native";
 
 import { api } from "../../src/api";
 import { useChild } from "../../src/child";
+import { t, tn, useLang } from "../../src/i18n";
 import { T } from "../../src/theme";
 import { Card, Empty, Screen, SectionTitle } from "../../src/ui";
 
@@ -34,6 +35,7 @@ type Day = { dayOfWeek: number; day: string; periods: Period[] };
  * value as written, and now so does this.
  */
 export default function ParentTimetable() {
+  useLang();
   const { children } = useChild();
   const [days, setDays] = useState<Day[]>([]);
   const [loading, setLoading] = useState(true);
@@ -44,7 +46,7 @@ export default function ParentTimetable() {
     return api
       .timetable()
       .then((d: { days?: Day[] }) => setDays(d?.days ?? []))
-      .catch((e) => setError(e?.message ?? "Could not load the timetable."))
+      .catch((e) => setError(e?.message ?? t("Could not load the timetable.")))
       .finally(() => setLoading(false));
   }, []);
 
@@ -56,10 +58,10 @@ export default function ParentTimetable() {
 
   return (
     <Screen
-      title="Timetable"
+      title={t("Timetable")}
       subtitle={
         children.length > 1
-          ? "Every class your children sit in"
+          ? t("Every class your children sit in")
           : children[0]
             ? `${children[0].grade} ${children[0].section}`
             : undefined
@@ -69,13 +71,13 @@ export default function ParentTimetable() {
       onRefresh={load}
     >
       {days.length === 0 ? (
-        <Empty text="No timetable has been published for your children's classes yet." />
+        <Empty text={t("No timetable has been published for your children\u2019s classes yet.")} />
       ) : (
         days.map((d) => (
           <View key={d.dayOfWeek}>
             <SectionTitle>
-              {d.day.toUpperCase()}
-              {d.dayOfWeek === today ? "  \u00b7  TODAY" : ""}
+              {t(d.day).toUpperCase()}
+              {d.dayOfWeek === today ? `  \u00b7  ${t("TODAY")}` : ""}
             </SectionTitle>
             <Card style={{ paddingVertical: 4 }}>
               {d.periods.map((p) => (
@@ -85,15 +87,17 @@ export default function ParentTimetable() {
                     <Text style={s.subject}>{p.subject}</Text>
                     <Text style={s.note}>
                       {[p.teacher, p.room].filter(Boolean).join("  \u00b7  ") ||
-                        "No teacher assigned"}
+                        t("No teacher assigned")}
                     </Text>
                   </View>
                   <View style={{ alignItems: "flex-end" }}>
                     <Text style={s.time}>
-                      {p.startTime && p.endTime ? `${p.startTime}\u2013${p.endTime}` : `Period ${p.period}`}
+                      {p.startTime && p.endTime
+                        ? `${p.startTime}\u2013${p.endTime}`
+                        : tn("Period {n}", p.period)}
                     </Text>
                     {p.startTime && p.endTime ? (
-                      <Text style={s.note}>Period {p.period}</Text>
+                      <Text style={s.note}>{tn("Period {n}", p.period)}</Text>
                     ) : null}
                   </View>
                 </View>

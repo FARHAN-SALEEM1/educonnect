@@ -3,6 +3,7 @@ import { StyleSheet, Text, View } from "react-native";
 
 import { api } from "../../src/api";
 import { ChildPicker, useChild } from "../../src/child";
+import { t, tn, useLang } from "../../src/i18n";
 import { T, rupees } from "../../src/theme";
 import { Card, Empty, Pill, Screen, Stat } from "../../src/ui";
 
@@ -42,6 +43,7 @@ const day = (iso: string, atUtc = false) =>
   });
 
 export default function Fees() {
+  useLang();
   const { child } = useChild();
   const [rows, setRows] = useState<Invoice[] | null>(null);
   const [loading, setLoading] = useState(true);
@@ -58,7 +60,7 @@ export default function Fees() {
       .then((d: Invoice[] | { items?: Invoice[] }) =>
         setRows(Array.isArray(d) ? d : (d?.items ?? []))
       )
-      .catch((e) => setError(e?.message ?? "Could not load the fee challans."))
+      .catch((e) => setError(e?.message ?? t("Could not load the fee challans.")))
       .finally(() => setLoading(false));
   }, [child?.id]);
 
@@ -74,7 +76,7 @@ export default function Fees() {
 
   return (
     <Screen
-      title="Fees"
+      title={t("Fees")}
       subtitle={child ? `${child.name} · ${child.grade} ${child.section}` : undefined}
       loading={loading}
       error={error}
@@ -85,12 +87,12 @@ export default function Fees() {
       <Card>
         <View style={s.statRow}>
           <Stat
-            label="Still due"
+            label={t("Still due")}
             value={rupees(due)}
             tone={due > 0 ? T.clay : T.success}
-            note={due > 0 ? "Payable at the school office" : "Nothing outstanding"}
+            note={due > 0 ? t("Payable at the school office") : t("Nothing outstanding")}
           />
-          <Stat label="Paid this year" value={rupees(paid)} tone={T.forest} />
+          <Stat label={t("Paid this year")} value={rupees(paid)} tone={T.forest} />
         </View>
       </Card>
 
@@ -101,7 +103,7 @@ export default function Fees() {
        */}
 
       {!rows?.length ? (
-        <Empty text="No fee challans have been issued yet." />
+        <Empty text={t("No fee challans have been issued yet.")} />
       ) : (
         rows.map((r) => {
           const owed = r.amount - r.discount + r.lateFee - (r.paidAmount ?? 0);
@@ -112,8 +114,8 @@ export default function Fees() {
                   <Text style={s.title}>{r.title || r.period}</Text>
                   <Text style={s.sub}>
                     {r.status === "PAID" && r.paidAt
-                      ? `Paid ${day(r.paidAt)}${r.method ? ` · ${r.method}` : ""}`
-                      : `Due ${day(r.dueDate, true)}`}
+                      ? `${t("Paid")} ${day(r.paidAt)}${r.method ? ` · ${r.method}` : ""}`
+                      : `${t("Due")} ${day(r.dueDate, true)}`}
                   </Text>
                 </View>
                 <Pill label={r.status} colour={statusColour(r.status)} />
@@ -122,9 +124,9 @@ export default function Fees() {
               <View style={s.amounts}>
                 <Text style={s.amount}>{rupees(r.amount - r.discount + r.lateFee)}</Text>
                 {owed > 0 && (r.paidAmount ?? 0) > 0 ? (
-                  <Text style={s.partial}>{rupees(owed)} still due</Text>
+                  <Text style={s.partial}>{tn("{n} still due", rupees(owed))}</Text>
                 ) : null}
-                {r.lateFee > 0 ? <Text style={s.late}>includes {rupees(r.lateFee)} late fee</Text> : null}
+                {r.lateFee > 0 ? <Text style={s.late}>{tn("includes {n} late fee", rupees(r.lateFee))}</Text> : null}
               </View>
             </Card>
           );

@@ -3,6 +3,7 @@ import { StyleSheet, Text, View } from "react-native";
 
 import { api } from "../../src/api";
 import { ChildPicker, useChild } from "../../src/child";
+import { t, useLang } from "../../src/i18n";
 import { T } from "../../src/theme";
 import { Card, Empty, Pill, Screen, SectionTitle } from "../../src/ui";
 
@@ -32,6 +33,7 @@ const gradeColour = (pct: number) =>
   pct >= 80 ? T.success : pct >= 60 ? T.forest : pct >= 40 ? T.warning : T.danger;
 
 export default function Grades() {
+  useLang();
   const { child } = useChild();
   const [subjects, setSubjects] = useState<Subject[] | null>(null);
   const [average, setAverage] = useState<number | null>(null);
@@ -50,7 +52,7 @@ export default function Grades() {
         setSubjects(d.subjects ?? []);
         setAverage(d.average ?? null);
       })
-      .catch((e) => setError(e?.message ?? "Could not load the result card."))
+      .catch((e) => setError(e?.message ?? t("Could not load the result card.")))
       .finally(() => setLoading(false));
   }, [child?.id]);
 
@@ -61,7 +63,7 @@ export default function Grades() {
 
   return (
     <Screen
-      title="Grades"
+      title={t("Grades")}
       subtitle={child ? `${child.name} · ${child.grade} ${child.section}` : undefined}
       loading={loading}
       error={error}
@@ -71,14 +73,18 @@ export default function Grades() {
 
       {average != null ? (
         <Card style={{ backgroundColor: T.forest, borderColor: T.forest }}>
-          <Text style={s.bigLabel}>OVERALL AVERAGE</Text>
+          <Text style={s.bigLabel}>{t("OVERALL AVERAGE")}</Text>
           <Text style={s.big}>{Math.round(average)}%</Text>
-          <Text style={s.bigNote}>Across every subject with marks recorded</Text>
+          <Text style={s.bigNote}>{t("Across every subject with marks recorded")}</Text>
         </Card>
       ) : null}
 
       {!subjects?.length ? (
-        <Empty text="No marks have been recorded yet. They appear here as soon as a teacher enters them." />
+        <Empty
+          text={t(
+            "No marks have been recorded yet. They appear here as soon as a teacher enters them."
+          )}
+        />
       ) : (
         subjects.map((sub) => {
           const colour = sub.color ?? sub.colour ?? T.forest;
@@ -109,7 +115,8 @@ export default function Grades() {
               {sub.predicted != null ? (
                 <View style={s.predictRow}>
                   <Text style={s.predictText}>
-                    Predicted next: <Text style={{ fontWeight: "800", color: T.ink }}>{Math.round(sub.predicted)}%</Text>
+                    {t("Predicted next:")}{" "}
+                    <Text style={{ fontWeight: "800", color: T.ink }}>{Math.round(sub.predicted)}%</Text>
                   </Text>
                   {trend !== 0 ? (
                     <Text style={[s.trend, { color: trend > 0 ? T.success : T.danger }]}>

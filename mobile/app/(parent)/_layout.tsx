@@ -3,6 +3,7 @@ import { SymbolView } from "expo-symbols";
 import type { ColorValue } from "react-native";
 
 import { ChildProvider } from "../../src/child";
+import { t, useLang } from "../../src/i18n";
 import { T } from "../../src/theme";
 
 /**
@@ -23,6 +24,7 @@ const icon =
   );
 
 export default function ParentTabs() {
+  useLang();
   return (
     <ChildProvider>
       <Tabs
@@ -41,23 +43,23 @@ export default function ParentTabs() {
       >
         <Tabs.Screen
           name="index"
-          options={{ title: "Dashboard", tabBarIcon: icon("house.fill", "home") }}
+          options={{ title: t("Dashboard"), tabBarIcon: icon("house.fill", "home") }}
         />
         <Tabs.Screen
           name="grades"
-          options={{ title: "Grades", tabBarIcon: icon("chart.bar.fill", "bar_chart") }}
+          options={{ title: t("Grades"), tabBarIcon: icon("chart.bar.fill", "bar_chart") }}
         />
         <Tabs.Screen
           name="fees"
-          options={{ title: "Fees", tabBarIcon: icon("creditcard.fill", "payments") }}
+          options={{ title: t("Fees"), tabBarIcon: icon("creditcard.fill", "payments") }}
         />
         <Tabs.Screen
           name="messages"
-          options={{ title: "Messages", tabBarIcon: icon("envelope.fill", "mail") }}
+          options={{ title: t("Messages"), tabBarIcon: icon("envelope.fill", "mail") }}
         />
         <Tabs.Screen
           name="notices"
-          options={{ title: "Notices", tabBarIcon: icon("megaphone.fill", "campaign") }}
+          options={{ title: t("Notices"), tabBarIcon: icon("megaphone.fill", "campaign") }}
         />
 
         {/*

@@ -12,6 +12,7 @@ import {
   type Insight,
   type SubjectRow,
 } from "../../src/insight";
+import { t, tv, useLang } from "../../src/i18n";
 import { useSession } from "../../src/session";
 import { T, rupees, statusColour } from "../../src/theme";
 import { Card, Empty, Pill, SectionTitle, Screen, Stat } from "../../src/ui";
@@ -37,6 +38,7 @@ type Dash = {
 const asked = new Set<string>();
 
 export default function ParentDashboard() {
+  useLang();
   const { user, signOut } = useSession();
   const { child } = useChild();
   const [data, setData] = useState<Dash | null>(null);
@@ -48,7 +50,7 @@ export default function ParentDashboard() {
     return api
       .parentDashboard()
       .then(setData)
-      .catch((e) => setError(e?.message ?? "Could not load the dashboard."))
+      .catch((e) => setError(e?.message ?? t("Could not load the dashboard.")))
       .finally(() => setLoading(false));
   }, []);
 
@@ -107,7 +109,7 @@ export default function ParentDashboard() {
 
   return (
     <Screen
-      title={`${greeting}, ${String(user?.name ?? "").split(" ")[0]}.`}
+      title={`${t(greeting)}, ${String(user?.name ?? "").split(" ")[0]}.`}
       subtitle={data?.parent?.institute?.name}
       loading={loading}
       error={error}
@@ -116,49 +118,59 @@ export default function ParentDashboard() {
       <ChildPicker />
 
       {!row ? (
-        <Empty text="No children are linked to your account yet. Ask the school office to link them." />
+        <Empty text={t("No children are linked to your account yet. Ask the school office to link them.")} />
       ) : (
         <>
           <Card>
             <Text style={s.childName}>{row.name}</Text>
             <Text style={s.childClass}>
-              {row.grade} {row.section} · Roll {row.rollNo}
+              {row.grade} {row.section} · {t("Roll")} {row.rollNo}
             </Text>
             <View style={s.statRow}>
-              <Stat label="Average" value={`${Math.round(row.average ?? 0)}%`} tone={T.forest} note="Across all subjects" />
               <Stat
-                label="Attendance"
+                label={t("Average")}
+                value={`${Math.round(row.average ?? 0)}%`}
+                tone={T.forest}
+                note={t("Across all subjects")}
+              />
+              <Stat
+                label={t("Attendance")}
                 value={`${Math.round(row.attendance?.rate ?? 0)}%`}
                 tone={(row.attendance?.rate ?? 0) >= 85 ? T.success : T.warning}
-                note={`${row.attendance?.present ?? 0} of ${row.attendance?.total ?? 0} days`}
+                note={tv("{n} of {v} days", row.attendance?.present ?? 0, row.attendance?.total ?? 0)}
               />
             </View>
           </Card>
 
           <Card>
             <View style={s.cardHead}>
-              <Text style={s.cardTitle}>AI insight</Text>
-              <Pill label={label.toUpperCase()} colour={scoreTone} />
+              <Text style={s.cardTitle}>{t("AI insight")}</Text>
+              <Pill label={t(label).toUpperCase()} colour={scoreTone} />
             </View>
             <View style={s.statRow}>
               <Stat
-                label="AI Score"
+                label={t("AI Score")}
                 value={score == null ? "\u2014" : `${score} / 100`}
                 tone={scoreTone}
-                note={marked ? "Out of 100" : "Nothing marked yet"}
+                note={marked ? t("Out of 100") : t("Nothing marked yet")}
               />
               {projected != null ? (
-                <Stat label="Projected" value={`${projected}%`} tone={T.ink} note="Across forecast subjects" />
+                <Stat
+                  label={t("Projected")}
+                  value={`${projected}%`}
+                  tone={T.ink}
+                  note={t("Across forecast subjects")}
+                />
               ) : null}
             </View>
             <Link href="/ai" asChild>
               <TouchableOpacity style={s.more} activeOpacity={0.7}>
-                <Text style={s.moreText}>{"See the full AI report \u203A"}</Text>
+                <Text style={s.moreText}>{`${t("See the full AI report")} \u203A`}</Text>
               </TouchableOpacity>
             </Link>
           </Card>
 
-          <SectionTitle>ATTENDANCE THIS SESSION</SectionTitle>
+          <SectionTitle>{t("ATTENDANCE THIS SESSION")}</SectionTitle>
           <Card>
             <View style={s.attRow}>
               {(["present", "absent", "late", "leave"] as const).map((k) => (
@@ -166,33 +178,37 @@ export default function ParentDashboard() {
                   <Text style={[s.attValue, { color: statusColour(k) }]}>
                     {(row.attendance as never as Record<string, number>)?.[k] ?? 0}
                   </Text>
-                  <Text style={s.attLabel}>{k.toUpperCase()}</Text>
+                  <Text style={s.attLabel}>{t(k).toUpperCase()}</Text>
                 </View>
               ))}
             </View>
           </Card>
 
-          <SectionTitle>SCHOOL AT A GLANCE</SectionTitle>
+          <SectionTitle>{t("SCHOOL AT A GLANCE")}</SectionTitle>
           <Card>
             <View style={s.statRow}>
               <Stat
-                label="Fees due"
+                label={t("Fees due")}
                 value={rupees(data?.kpis?.totalOutstanding)}
                 tone={(data?.kpis?.totalOutstanding ?? 0) > 0 ? T.clay : T.success}
-                note={(data?.kpis?.totalOutstanding ?? 0) > 0 ? "Across your children" : "Nothing outstanding"}
+                note={
+                  (data?.kpis?.totalOutstanding ?? 0) > 0
+                    ? t("Across your children")
+                    : t("Nothing outstanding")
+                }
               />
               <Stat
-                label="Unread"
+                label={t("Unread")}
                 value={data?.kpis?.unreadMessages ?? 0}
                 tone={T.ink}
-                note="Messages from the school"
+                note={t("Messages from the school")}
               />
             </View>
           </Card>
         </>
       )}
 
-      <SectionTitle>MORE</SectionTitle>
+      <SectionTitle>{t("MORE")}</SectionTitle>
       <Card style={{ paddingVertical: 4 }}>
         {(
           [
@@ -205,8 +221,8 @@ export default function ParentDashboard() {
           <Link key={href} href={href} asChild>
             <TouchableOpacity style={s.navRow} activeOpacity={0.7}>
               <View style={{ flex: 1 }}>
-                <Text style={s.navTitle}>{title}</Text>
-                <Text style={s.navNote}>{note}</Text>
+                <Text style={s.navTitle}>{t(title)}</Text>
+                <Text style={s.navNote}>{t(note)}</Text>
               </View>
               <Text style={s.chev}>{"\u203A"}</Text>
             </TouchableOpacity>
@@ -215,7 +231,7 @@ export default function ParentDashboard() {
       </Card>
 
       <TouchableOpacity style={s.signOut} onPress={signOut} activeOpacity={0.7}>
-        <Text style={s.signOutText}>Sign out</Text>
+        <Text style={s.signOutText}>{t("Sign out")}</Text>
       </TouchableOpacity>
     </Screen>
   );

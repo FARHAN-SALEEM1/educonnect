@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { Alert, StyleSheet, Text, TextInput, View } from "react-native";
+import { Alert, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 
 import { api } from "../api";
+import { getChoice, setLang, t, useLang } from "../i18n";
 import { useSession } from "../session";
 import { T } from "../theme";
 import { Btn, Card, Screen, SectionTitle } from "../ui";
@@ -30,6 +31,7 @@ const ROLE_LABEL: Record<string, string> = {
  * field the API will refuse would be worse than offering none.
  */
 export default function Profile() {
+  useLang();
   const { signOut } = useSession();
   const [me, setMe] = useState<Me | null>(null);
   const [loading, setLoading] = useState(true);
@@ -53,7 +55,7 @@ export default function Profile() {
         setName(u?.name ?? "");
         setPhone(u?.phone ?? "");
       })
-      .catch((e) => setError(e?.message ?? "Could not load your profile."))
+      .catch((e) => setError(e?.message ?? t("Could not load your profile.")))
       .finally(() => setLoading(false));
   }, []);
 
@@ -68,9 +70,9 @@ export default function Profile() {
       // Sending "" instead would fail its format check for no good reason.
       const updated = await api.updateProfile({ name: name.trim(), phone: phone.trim() || null });
       setMe((prev) => ({ ...(prev as Me), ...(updated ?? {}) }));
-      Alert.alert("Saved", "Your details have been updated.");
+      Alert.alert(t("Saved"), t("Your details have been updated."));
     } catch (e) {
-      Alert.alert("Not saved", (e as Error)?.message ?? "Please try again.");
+      Alert.alert(t("Not saved"), (e as Error)?.message ?? t("Please try again."));
     } finally {
       setSavingDetails(false);
     }
@@ -78,7 +80,7 @@ export default function Profile() {
 
   const savePassword = async () => {
     if (next !== confirm) {
-      Alert.alert("Not changed", "The new password and its confirmation do not match.");
+      Alert.alert(t("Not changed"), t("The new password and its confirmation do not match."));
       return;
     }
     setSavingPassword(true);
@@ -91,9 +93,12 @@ export default function Profile() {
       setCurrent("");
       setNext("");
       setConfirm("");
-      Alert.alert("Password changed", "Any other device signed in to this account has been signed out.");
+      Alert.alert(
+        t("Password changed"),
+        t("Any other device signed in to this account has been signed out.")
+      );
     } catch (e) {
-      Alert.alert("Not changed", (e as Error)?.message ?? "Please try again.");
+      Alert.alert(t("Not changed"), (e as Error)?.message ?? t("Please try again."));
     } finally {
       setSavingPassword(false);
     }
@@ -120,7 +125,7 @@ export default function Profile() {
 
   return (
     <Screen
-      title="Profile"
+      title={t("Profile")}
       subtitle={me?.institute?.name}
       loading={loading}
       error={error}
@@ -129,40 +134,70 @@ export default function Profile() {
       <Card>
         <Text style={s.name}>{me?.name}</Text>
         <Text style={s.meta}>{me?.email}</Text>
-        <Text style={s.meta}>{ROLE_LABEL[me?.role ?? ""] ?? me?.role}</Text>
+        <Text style={s.meta}>{t(ROLE_LABEL[me?.role ?? ""] ?? me?.role ?? "")}</Text>
       </Card>
 
-      <SectionTitle>YOUR DETAILS</SectionTitle>
+      <SectionTitle>{t("YOUR DETAILS")}</SectionTitle>
       <Card>
-        {field("Full name", name, setName, { autoCapitalize: "words" })}
-        {field("Phone", phone, setPhone, { keyboardType: "phone-pad" })}
+        {field(t("Full name"), name, setName, { autoCapitalize: "words" })}
+        {field(t("Phone"), phone, setPhone, { keyboardType: "phone-pad" })}
         <Text style={s.hint}>
-          The school office changes your email address — it is how you sign in.
+          {t("The school office changes your email address \u2014 it is how you sign in.")}
         </Text>
         <Btn
-          title={savingDetails ? "Saving\u2026" : "Save details"}
+          title={savingDetails ? t("Saving\u2026") : t("Save details")}
           onPress={saveDetails}
           disabled={savingDetails || !name.trim()}
         />
       </Card>
 
-      <SectionTitle>PASSWORD</SectionTitle>
+      <SectionTitle>{t("PASSWORD")}</SectionTitle>
       <Card>
-        {field("Current password", current, setCurrent, { secureTextEntry: true })}
-        {field("New password", next, setNext, { secureTextEntry: true })}
-        {field("Confirm new password", confirm, setConfirm, { secureTextEntry: true })}
+        {field(t("Current password"), current, setCurrent, { secureTextEntry: true })}
+        {field(t("New password"), next, setNext, { secureTextEntry: true })}
+        {field(t("Confirm new password"), confirm, setConfirm, { secureTextEntry: true })}
         <Text style={s.hint}>
-          Changing this signs out every other device using this account.
+          {t("Changing this signs out every other device using this account.")}
         </Text>
         <Btn
-          title={savingPassword ? "Changing\u2026" : "Change password"}
+          title={savingPassword ? t("Changing\u2026") : t("Change password")}
           onPress={savePassword}
           disabled={savingPassword || !current || next.length < 8 || !confirm}
         />
       </Card>
 
+      {/**
+       * Offered to a guardian and to nobody else, because a guardian is the
+       * only reader the app has Urdu for — see src/i18n.ts. A teacher given
+       * the switch would turn it on and find their own screens unchanged.
+       */}
+      {me?.role === "PARENT" ? (
+        <>
+          <SectionTitle>{t("LANGUAGE")}</SectionTitle>
+          <Card>
+            <View style={s.langRow}>
+              {([["en", "English"], ["ur", "\u0627\u0631\u062f\u0648"]] as const).map(([code, name]) => {
+                const on = getChoice() === code;
+                return (
+                  <TouchableOpacity
+                    key={code}
+                    style={[s.lang, on && s.langOn]}
+                    onPress={() => setLang(code)}
+                    activeOpacity={0.8}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: on }}
+                  >
+                    <Text style={[s.langText, on && s.langTextOn]}>{name}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </Card>
+        </>
+      ) : null}
+
       <View style={{ marginTop: 18 }}>
-        <Btn title="Sign out" onPress={signOut} tone={T.danger} outline />
+        <Btn title={t("Sign out")} onPress={signOut} tone={T.danger} outline />
       </View>
     </Screen>
   );
@@ -184,4 +219,17 @@ const s = StyleSheet.create({
     backgroundColor: T.paper,
   },
   hint: { fontSize: 12, color: T.muted, lineHeight: 18, marginBottom: 14 },
+  langRow: { flexDirection: "row", gap: 10 },
+  lang: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: T.border,
+    backgroundColor: T.paper,
+    alignItems: "center",
+  },
+  langOn: { borderColor: T.forest, backgroundColor: `${T.forest}12` },
+  langText: { fontSize: 15, fontWeight: "700", color: T.muted },
+  langTextOn: { color: T.forest },
 });

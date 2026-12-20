@@ -3,6 +3,7 @@ import { StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-nativ
 
 import { api } from "../api";
 import { useSession } from "../session";
+import { t, tn, useLang } from "../i18n";
 import { T } from "../theme";
 import { Btn, Card, Empty, Screen } from "../ui";
 
@@ -21,9 +22,9 @@ type Message = {
 const when = (iso: string) => {
   const d = new Date(iso);
   const mins = Math.round((Date.now() - d.getTime()) / 60000);
-  if (mins < 60) return `${Math.max(mins, 1)} min ago`;
-  if (mins < 60 * 24) return `${Math.round(mins / 60)} hr ago`;
-  if (mins < 60 * 24 * 7) return `${Math.round(mins / 1440)} days ago`;
+  if (mins < 60) return tn("{n}m ago", Math.max(mins, 1));
+  if (mins < 60 * 24) return tn("{n}h ago", Math.round(mins / 60));
+  if (mins < 60 * 24 * 7) return tn("{n}d ago", Math.round(mins / 1440));
   return d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 };
 
@@ -35,6 +36,7 @@ const when = (iso: string) => {
  * these messages contain, and the reply belongs beside what it answers.
  */
 export const MessagesScreen = () => {
+  useLang();
   const { user } = useSession();
   const [rows, setRows] = useState<Message[] | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -57,7 +59,7 @@ export const MessagesScreen = () => {
        */
       .messages({ box: "all" })
       .then((d: Message[]) => setRows(Array.isArray(d) ? d : []))
-      .catch((e) => setError(e?.message ?? "Could not load your messages."))
+      .catch((e) => setError(e?.message ?? t("Could not load your messages.")))
       .finally(() => setLoading(false));
   }, []);
 
@@ -84,10 +86,10 @@ export const MessagesScreen = () => {
     try {
       await api.post(`/messages/${m.id}/reply`, { body: draft.trim() });
       setDraft("");
-      setNote("Sent.");
+      setNote(t("Sent."));
       await load();
     } catch (e: any) {
-      setNote(e?.message ?? "Could not send that reply.");
+      setNote(e?.message ?? t("Could not send that reply."));
     } finally {
       setSending(false);
     }
@@ -97,8 +99,8 @@ export const MessagesScreen = () => {
 
   return (
     <Screen
-      title="Messages"
-      subtitle={unread ? `${unread} unread` : "Nothing unread"}
+      title={t("Messages")}
+      subtitle={unread ? tn("{n} unread", unread) : t("Nothing unread")}
       loading={loading}
       error={error}
       onRefresh={load}
@@ -109,7 +111,7 @@ export const MessagesScreen = () => {
           which both portals share. A teacher's post comes from the office
           and from parents alike, so the wording names neither.
         */
-        <Empty text="No messages yet. Anything sent to you appears here." />
+        <Empty text={t("No messages yet. Anything sent to you appears here.")} />
       ) : (
         rows.map((m) => {
           const mine = m.senderId === user?.id;
@@ -121,7 +123,7 @@ export const MessagesScreen = () => {
                 <View style={s.head}>
                   <View style={{ flex: 1 }}>
                     <Text style={s.who}>
-                      {mine ? `To ${other?.name}` : other?.name}
+                      {mine ? `${t("To")} ${other?.name}` : other?.name}
                       {other?.role ? <Text style={s.role}>  {other.role.toLowerCase()}</Text> : null}
                     </Text>
                     <Text style={[s.subject, !m.isRead && !mine && { fontWeight: "800" }]} numberOfLines={isOpen ? undefined : 1}>
@@ -139,13 +141,13 @@ export const MessagesScreen = () => {
                         style={s.input}
                         value={draft}
                         onChangeText={setDraft}
-                        placeholder="Write a reply…"
+                        placeholder={t("Write a reply\u2026")}
                         placeholderTextColor={T.muted}
                         multiline
                         editable={!sending}
                       />
                       <Btn
-                        title={sending ? "Sending…" : "Send reply"}
+                        title={sending ? t("Sending\u2026") : t("Send reply")}
                         onPress={() => reply(m)}
                         disabled={sending || !draft.trim()}
                       />

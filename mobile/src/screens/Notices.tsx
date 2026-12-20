@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
 import { api } from "../api";
+import { t, useLang } from "../i18n";
 import { T } from "../theme";
 import { Card, Empty, Pill, Screen } from "../ui";
 
@@ -38,6 +39,7 @@ const day = (iso: string) =>
  * for this reader — there is no client-side filtering to get wrong.
  */
 export const NoticesScreen = () => {
+  useLang();
   const [rows, setRows] = useState<Notice[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -47,7 +49,7 @@ export const NoticesScreen = () => {
     return api
       .notices()
       .then((d: Notice[]) => setRows(Array.isArray(d) ? d : []))
-      .catch((e) => setError(e?.message ?? "Could not load the notice board."))
+      .catch((e) => setError(e?.message ?? t("Could not load the notice board.")))
       .finally(() => setLoading(false));
   }, []);
 
@@ -62,15 +64,18 @@ export const NoticesScreen = () => {
     <Card key={n.id} style={n.isPinned ? { borderColor: T.gold, borderWidth: 2 } : undefined}>
       <View style={s.head}>
         <Text style={s.title}>{n.title}</Text>
-        <Pill label={n.category} colour={categoryColour(n.category)} />
+        <Pill label={t(String(n.category).toUpperCase())} colour={categoryColour(n.category)} />
       </View>
-      <Text style={s.when}>{n.isPinned ? "Pinned · " : ""}{day(n.publishedAt)}</Text>
+      <Text style={s.when}>
+        {n.isPinned ? t("Pinned \u00b7 ") : ""}
+        {day(n.publishedAt)}
+      </Text>
       <Text style={s.body}>{n.body}</Text>
     </Card>
   );
 
   return (
-    <Screen title="Notice Board" loading={loading} error={error} onRefresh={load}>
+    <Screen title={t("Notice Board")} loading={loading} error={error} onRefresh={load}>
       {!rows?.length ? (
         /*
           Not "the school has not posted any notices", which this screen
@@ -79,7 +84,7 @@ export const NoticesScreen = () => {
           A teacher reading an empty board under the old wording would have
           told a parent the school had posted nothing, on a day it had.
         */
-        <Empty text="Nothing on the board for you right now." />
+        <Empty text={t("Nothing on the board for you right now.")} />
       ) : (
         <>
           {pinned.map(card)}

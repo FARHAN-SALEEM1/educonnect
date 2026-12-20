@@ -3,6 +3,7 @@ import { StyleSheet, Text, View } from "react-native";
 
 import { api } from "../../src/api";
 import { ChildPicker, useChild } from "../../src/child";
+import { t, useLang } from "../../src/i18n";
 import { T, statusColour } from "../../src/theme";
 import { Card, Empty, Pill, Screen, SectionTitle, Stat } from "../../src/ui";
 
@@ -40,6 +41,7 @@ const prettyDate = (iso: string) => {
 };
 
 export default function ParentAttendance() {
+  useLang();
   const { child } = useChild();
   const [data, setData] = useState<Summary | null>(null);
   const [loading, setLoading] = useState(true);
@@ -55,7 +57,7 @@ export default function ParentAttendance() {
     return api
       .attendanceSummary({ studentId: child.id })
       .then(setData)
-      .catch((e) => setError(e?.message ?? "Could not load attendance."))
+      .catch((e) => setError(e?.message ?? t("Could not load attendance.")))
       .finally(() => setLoading(false));
   }, [child?.id]);
 
@@ -68,7 +70,7 @@ export default function ParentAttendance() {
 
   return (
     <Screen
-      title="Attendance"
+      title={t("Attendance")}
       subtitle={child?.name}
       loading={loading}
       error={error}
@@ -77,22 +79,22 @@ export default function ParentAttendance() {
       <ChildPicker />
 
       {!child ? (
-        <Empty text="No children are linked to your account yet." />
+        <Empty text={t("No children are linked to your account yet.")} />
       ) : (
         <>
           <Card>
             <View style={s.statRow}>
               <Stat
-                label="Rate"
+                label={t("Rate")}
                 value={`${Math.round(data?.rate ?? 0)}%`}
                 tone={(data?.rate ?? 0) >= 85 ? T.success : T.warning}
-                note="A late arrival still counts as attended"
+                note={t("A late arrival still counts as attended")}
               />
               <Stat
-                label="Days marked"
+                label={t("Days marked")}
                 value={data?.total ?? 0}
                 tone={T.ink}
-                note="This session"
+                note={t("This session")}
               />
             </View>
           </Card>
@@ -102,15 +104,15 @@ export default function ParentAttendance() {
               {(["present", "absent", "late", "leave"] as const).map((k) => (
                 <View key={k} style={s.cell}>
                   <Text style={[s.value, { color: statusColour(k) }]}>{data?.[k] ?? 0}</Text>
-                  <Text style={s.label}>{k.toUpperCase()}</Text>
+                  <Text style={s.label}>{t(k).toUpperCase()}</Text>
                 </View>
               ))}
             </View>
           </Card>
 
-          <SectionTitle>EVERY DAY MARKED</SectionTitle>
+          <SectionTitle>{t("EVERY DAY MARKED")}</SectionTitle>
           {days.length === 0 ? (
-            <Empty text="No attendance has been marked for this child yet." />
+            <Empty text={t("No attendance has been marked for this child yet.")} />
           ) : (
             <Card style={{ paddingVertical: 4 }}>
               {days.map((d) => {
@@ -118,7 +120,7 @@ export default function ParentAttendance() {
                 return (
                   <View key={d.date} style={s.dayRow}>
                     <Text style={s.dayText}>{prettyDate(d.date)}</Text>
-                    <Pill label={status.toUpperCase()} colour={statusColour(status)} />
+                    <Pill label={t(status).toUpperCase()} colour={statusColour(status)} />
                   </View>
                 );
               })}

@@ -12,6 +12,7 @@ import {
   type Insight,
   type SubjectRow,
 } from "../../src/insight";
+import { t, tn, tv, useLang } from "../../src/i18n";
 import { T } from "../../src/theme";
 import { Card, Empty, Pill, Screen, SectionTitle, Stat } from "../../src/ui";
 
@@ -25,6 +26,7 @@ type Child = { id: string; name: string; subjects: SubjectRow[]; insights: Insig
  * cannot disagree about one child.
  */
 export default function ParentAi() {
+  useLang();
   const { child } = useChild();
   const [rows, setRows] = useState<Child[]>([]);
   const [loading, setLoading] = useState(true);
@@ -35,7 +37,7 @@ export default function ParentAi() {
     return api
       .parentDashboard()
       .then((d: { children?: Child[] }) => setRows(d?.children ?? []))
-      .catch((e) => setError(e?.message ?? "Could not load the AI report."))
+      .catch((e) => setError(e?.message ?? t("Could not load the AI report.")))
       .finally(() => setLoading(false));
   }, []);
 
@@ -58,7 +60,7 @@ export default function ParentAi() {
 
   return (
     <Screen
-      title="AI report"
+      title={t("AI report")}
       subtitle={row?.name}
       loading={loading}
       error={error}
@@ -67,35 +69,42 @@ export default function ParentAi() {
       <ChildPicker />
 
       {!row ? (
-        <Empty text="No children are linked to your account yet." />
+        <Empty text={t("No children are linked to your account yet.")} />
       ) : (
         <>
           <Card>
             <View style={s.head}>
-              <Text style={s.cardTitle}>Academic standing</Text>
-              <Pill label={label.toUpperCase()} colour={tone} />
+              <Text style={s.cardTitle}>{t("Academic standing")}</Text>
+              <Pill label={t(label).toUpperCase()} colour={tone} />
             </View>
             <View style={s.statRow}>
               <Stat
-                label="AI Score"
+                label={t("AI Score")}
                 value={score == null ? "\u2014" : `${score} / 100`}
                 tone={tone}
-                note={marked ? "100 less one deduction per concern" : "Nothing marked yet"}
+                note={
+                  marked ? t("100 less one deduction per concern") : t("Nothing marked yet")
+                }
               />
               {projected != null ? (
                 <Stat
-                  label="Projected"
+                  label={t("Projected")}
                   value={`${projected}%`}
                   tone={T.ink}
-                  note={`Mean of ${forecast.length} forecast ${forecast.length === 1 ? "subject" : "subjects"}`}
+                  note={tn(
+                    forecast.length === 1
+                      ? "Mean of {n} forecast subject"
+                      : "Mean of {n} forecast subjects",
+                    forecast.length
+                  )}
                 />
               ) : null}
             </View>
           </Card>
 
-          <SectionTitle>PER-SUBJECT PREDICTIONS</SectionTitle>
+          <SectionTitle>{t("PER-SUBJECT PREDICTIONS")}</SectionTitle>
           {subjects.length === 0 ? (
-            <Empty text="No subjects are enrolled for this child yet." />
+            <Empty text={t("No subjects are enrolled for this child yet.")} />
           ) : (
             <Card style={{ paddingVertical: 4 }}>
               {subjects.map((sub, i) => {
@@ -124,7 +133,9 @@ export default function ParentAi() {
                     <View style={{ flex: 1 }}>
                       <Text style={s.subName}>{sub.name}</Text>
                       <Text style={s.subNote}>
-                        {now == null ? "Not marked yet" : `Now ${Math.round(now)}%`}
+                        {now == null
+                          ? t("Not marked yet")
+                          : tn("Now {n}%", Math.round(now))}
                       </Text>
                     </View>
                     <View style={{ alignItems: "flex-end" }}>
@@ -144,7 +155,7 @@ export default function ParentAi() {
                         {pred == null ? "\u2014" : `${Math.round(pred)}%`}
                       </Text>
                       <Text style={s.subNote}>
-                        {pred == null ? "No forecast" : move === 0 ? "Steady" : "Predicted"}
+                        {pred == null ? t("No forecast") : move === 0 ? t("Steady") : t("Predicted")}
                       </Text>
                     </View>
                   </View>
@@ -153,9 +164,9 @@ export default function ParentAi() {
             </Card>
           )}
 
-          <SectionTitle>WHAT THE ENGINE NOTICED</SectionTitle>
+          <SectionTitle>{t("WHAT THE ENGINE NOTICED")}</SectionTitle>
           {insights.length === 0 ? (
-            <Empty text="Nothing flagged. Insights appear once marks and attendance build up." />
+            <Empty text={t("Nothing flagged. Insights appear once marks and attendance build up.")} />
           ) : (
             insights.map((ins, i) => {
               const sev = ins.severity ?? 1;
@@ -163,8 +174,8 @@ export default function ParentAi() {
               return (
                 <Card key={ins.id ?? i}>
                   <View style={s.head}>
-                    <Text style={s.insSubject}>{ins.subject?.name ?? "General"}</Text>
-                    <Pill label={severityLabel(sev)} colour={c} />
+                    <Text style={s.insSubject}>{ins.subject?.name ?? t("General")}</Text>
+                    <Pill label={t(severityLabel(sev))} colour={c} />
                   </View>
                   <Text style={s.insText}>{ins.message}</Text>
                 </Card>
