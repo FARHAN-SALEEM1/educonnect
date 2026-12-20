@@ -1555,7 +1555,7 @@ export const promoteStudents = asyncHandler(async (req, res) => {
   }
 
   // Only ever the caller's own institute, and never a removed student.
-  const students = await prisma.student.findMany({
+  const candidates = await prisma.student.findMany({
     where: {
       instituteId: institute.id,
       grade: fromGrade,
@@ -1567,9 +1567,54 @@ export const promoteStudents = asyncHandler(async (req, res) => {
     orderBy: { name: "asc" },
   });
 
-  if (!students.length) {
+  if (!candidates.length) {
     throw ApiError.badRequest(
       `No active students in ${fromGrade} ${fromSection}${studentIds?.length ? " among the ones selected" : ""}.`
+    );
+  }
+
+  /**
+   * Children already moved into this session are left where they are.
+   *
+   * A roster is everyone whose grade and section match, and a promotion
+   * rewrites exactly those two fields — so the moment Grade 8 B moved into
+   * Grade 9 B, the Grade 9 B roster held sixty children: this year's thirty
+   * and next year's thirty. Promoting Grade 9 B next, which is simply the
+   * list worked down in order, carried all sixty into Grade 10 and sent the
+   * thirty who had just arrived straight past the year they were promoted
+   * into, holding enrolments in two grades at once for it.
+   *
+   * The promotion log already says who has been dealt with for a given
+   * session, so it decides: one move per child per session, and the rest of
+   * the class goes through as asked. Re-running the same promotion was
+   * already safe against double enrolment; this is the different mistake of
+   * a later class sweeping up an earlier one.
+   *
+   * Only when the whole class is being moved. Naming students is a
+   * deliberate act — it is how a school transfers one child between
+   * sections, or goes back and retains or graduates someone it had already
+   * promoted — and second-guessing that would take away the only means of
+   * correcting a rollover already under way.
+   */
+  const moved = studentIds?.length
+    ? []
+    : await prisma.studentPromotion.findMany({
+        where: {
+          instituteId: institute.id,
+          toSession,
+          studentId: { in: candidates.map((s) => s.id) },
+        },
+        select: { studentId: true },
+      });
+  const done = new Set(moved.map((r) => r.studentId));
+  const students = candidates.filter((s) => !done.has(s.id));
+  const skipped = candidates
+    .filter((s) => done.has(s.id))
+    .map((s) => ({ studentId: s.id, name: s.name, rollNo: s.rollNo }));
+
+  if (!students.length) {
+    throw ApiError.badRequest(
+      `Every active student in ${fromGrade} ${fromSection} has already been moved into ${toSession}.`
     );
   }
 
@@ -1616,10 +1661,12 @@ export const promoteStudents = asyncHandler(async (req, res) => {
         outcome,
         students: moves.length,
         moves,
+        skipped,
         curriculum: curriculum.map((c) => c.name),
         enrolmentsToCreate: moves.length * curriculum.length,
       },
       `${count(moves.length,"student")} would move from ${fromGrade} ${fromSection} into ${toSession}` +
+        (skipped.length ? ` (${count(skipped.length,"other")} already moved into ${toSession}, left alone)` : "") +
         (outcome === "GRADUATED"
           ? "."
           : curriculum.length
@@ -1784,10 +1831,12 @@ export const promoteStudents = asyncHandler(async (req, res) => {
       outcome,
       students: moves.length,
       moves,
+      skipped,
       curriculum: curriculum.map((c) => c.name),
       enrolmentsCreated: moves.length * curriculum.length,
     },
-    `${count(students.length,"student")} ${outcome === "RETAINED" ? `${verb} ${fromGrade} ${fromSection}` : verb} for ${toSession}.`
+    `${count(students.length,"student")} ${outcome === "RETAINED" ? `${verb} ${fromGrade} ${fromSection}` : verb} for ${toSession}.` +
+      (skipped.length ? ` ${count(skipped.length,"student")} already moved into ${toSession} and ${skipped.length === 1 ? "was" : "were"} left alone.` : "")
   );
 });
 

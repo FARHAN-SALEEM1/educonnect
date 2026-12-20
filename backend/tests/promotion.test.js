@@ -316,3 +316,101 @@ describe("who may run a rollover", () => {
     }
   });
 });
+
+/**
+ * A rollover is run class by class, and the classes overlap.
+ *
+ * Membership is `Student.grade` + `Student.section`, and a promotion rewrites
+ * exactly those two fields — so the moment Grade 6 X moved into Grade 7 X, the
+ * Grade 7 X roster held both years at once. Promoting Grade 7 X next, which is
+ * no more than working down the list, carried the new arrivals along with it
+ * and past the year they had just been promoted into, leaving them enrolled in
+ * two grades for the same session.
+ *
+ * Nothing in the product stopped this: the destination enrolments are written
+ * with `skipDuplicates`, which protects against the same promotion being run
+ * twice and says nothing about a later class sweeping up an earlier one.
+ */
+describe("a class promoted after the one below it", () => {
+  const roll = (n) => `PR-X${n}-${stamp}`;
+  let sixX = [], sevenX = [];
+
+  const make = async (name, grade, section, n) =>
+    (await as(admin).post("/api/students").send({
+      name, grade, section, rollNo: roll(n),
+    })).body.data?.id;
+
+  const promote = (fromGrade, fromSection, toGrade, toSection, dryRun = false) =>
+    as(admin).post("/api/students/promote").send({
+      fromGrade, fromSection, toGrade, toSection, toSession: "2027-28", dryRun,
+    });
+
+  it("sets up two classes, one above the other", async () => {
+    if (skip()) return;
+    sixX = [await make("Promo Sana", "Grade 6", "X", 1),
+            await make("Promo Hamza", "Grade 6", "X", 2)];
+    sevenX = [await make("Promo Iqra", "Grade 7", "X", 3),
+              await make("Promo Usman", "Grade 7", "X", 4)];
+    expect([...sixX, ...sevenX].every(Boolean)).toBe(true);
+  });
+
+  it("moves the lower class up", async () => {
+    if (skip()) return;
+    const res = await promote("Grade 6", "X", "Grade 7", "X");
+    expect(res.status).toBe(200);
+    expect(res.body.data.students).toBe(2);
+    for (const id of sixX) expect((await gradeOf(id)).grade).toBe("Grade 7");
+  });
+
+  it("leaves the new arrivals alone when the class above is promoted", async () => {
+    if (skip()) return;
+    // Four children now answer to Grade 7 X; only two of them belong to it
+    // this year, and only those two may move.
+    const preview = await promote("Grade 7", "X", "Grade 8", "X", true);
+    expect(preview.status).toBe(200);
+    expect(preview.body.data.students).toBe(2);
+    expect(preview.body.data.skipped.length).toBe(2);
+    expect(preview.body.message).toContain("already moved into 2027-28");
+    expect(preview.body.data.moves.map((m) => m.name).sort())
+      .toEqual(["Promo Iqra", "Promo Usman"]);
+  });
+
+  it("promotes only them, and the arrivals stay where they were put", async () => {
+    if (skip()) return;
+    const res = await promote("Grade 7", "X", "Grade 8", "X");
+    expect(res.status).toBe(200);
+    expect(res.body.data.students).toBe(2);
+    expect(res.body.data.skipped.length).toBe(2);
+
+    // The children promoted a moment ago did not skip a year.
+    for (const id of sixX) {
+      const s = await gradeOf(id);
+      expect(s.grade).toBe("Grade 7");
+      expect(s.section).toBe("X");
+    }
+    for (const id of sevenX) expect((await gradeOf(id)).grade).toBe("Grade 8");
+  });
+
+  it("never enrols a child in two grades for one session", async () => {
+    if (skip()) return;
+    const next = await prismaRaw.academicSession.findFirst({
+      where: { instituteId: instId, name: "2027-28" }, select: { id: true },
+    });
+    for (const id of sixX) {
+      const rows = await prismaRaw.enrollment.findMany({
+        where: { studentId: id, academicSessionId: next.id },
+        select: { subject: { select: { grade: true } } },
+      });
+      const grades = [...new Set(rows.map((r) => r.subject.grade))];
+      expect(grades.length).toBeLessThanOrEqual(1);
+      if (grades.length) expect(grades[0]).toBe("Grade 7");
+    }
+  });
+
+  it("refuses outright once a whole class has already been moved", async () => {
+    if (skip()) return;
+    const again = await promote("Grade 8", "X", "Grade 9", "X");
+    expect(again.status).toBe(400);
+    expect(again.body.message).toContain("already been moved into 2027-28");
+  });
+});
