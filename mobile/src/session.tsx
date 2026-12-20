@@ -1,4 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { ActivityIndicator, View } from "react-native";
+import { T } from "./theme";
 import { api, setSessionExpiredHandler } from "./api";
 import { loadLang, setViewerIsParent } from "./i18n";
 
@@ -83,6 +85,41 @@ export const SessionProvider = ({ children }: { children: React.ReactNode }) => 
     </SessionContext.Provider>
   );
 };
+
+/**
+ * Which group of screens a viewer belongs in, and the one answer both the
+ * root gate and the groups themselves go by.
+ *
+ * It lived inside the gate's effect, so the groups had no way to ask it and
+ * rendered whoever arrived. Having it in two places would be worse than
+ * having it in one wrong place: the two would drift, and the drift would
+ * show up as somebody seeing a screen that is not theirs.
+ *
+ * An admin or the platform owner can sign in here — the API lets them — but
+ * neither has screens on a phone, so they are given the parent side's
+ * notices and messages rather than a blank portal.
+ */
+export const groupFor = (user: User | null) =>
+  !user ? "login" : user.role === "TEACHER" ? "(teacher)" : "(parent)";
+
+/** Where `groupFor` points, as a path to navigate to. */
+export const pathFor = (user: User | null) => {
+  const group = groupFor(user);
+  return group === "login" ? "/login" : `/${group}`;
+};
+
+/**
+ * What a screen shows while the gate is still deciding, or while it is
+ * moving somebody who does not belong here somewhere they do.
+ *
+ * Deliberately the same spinner the cold start shows, so a redirect looks
+ * like the app still loading rather than a screen that flashed and left.
+ */
+export const Settling = () => (
+  <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: T.bg }}>
+    <ActivityIndicator size="large" color={T.forest} />
+  </View>
+);
 
 export const useSession = () => {
   const ctx = useContext(SessionContext);

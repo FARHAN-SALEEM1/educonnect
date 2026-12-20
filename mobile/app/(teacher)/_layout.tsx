@@ -2,6 +2,7 @@ import { Tabs } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import type { ColorValue } from "react-native";
 
+import { Settling, groupFor, useSession } from "../../src/session";
 import { T } from "../../src/theme";
 
 /**
@@ -22,6 +23,21 @@ const icon =
   );
 
 export default function TeacherTabs() {
+  const { user } = useSession();
+  /**
+   * The screens below do not render until the viewer is known to belong
+   * here, because mounting them is not free: each one fetches on mount.
+   *
+   * The gate above redirects from an effect, which runs after this subtree
+   * has already rendered. "/" resolves into this group, so a cold start with
+   * no session mounted the dashboard, fired its requests with no token, and
+   * only then bounced to the login screen — two 401s in the server log every
+   * launch, and a frame of somebody else's dashboard before the redirect
+   * landed. Rendering nothing until the answer is in costs one spinner frame
+   * and removes both.
+   */
+  if (groupFor(user) !== "(teacher)") return <Settling />;
+
   return (
     <Tabs
       screenOptions={{

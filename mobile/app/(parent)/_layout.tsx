@@ -2,6 +2,7 @@ import { Tabs } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import type { ColorValue } from "react-native";
 
+import { Settling, groupFor, useSession } from "../../src/session";
 import { ChildProvider } from "../../src/child";
 import { t, useLang } from "../../src/i18n";
 import { T } from "../../src/theme";
@@ -24,7 +25,22 @@ const icon =
   );
 
 export default function ParentTabs() {
-  useLang();
+  const { user } = useSession();
+  useLang();  // above the guard below: a hook has to run on every render
+  /**
+   * The screens below do not render until the viewer is known to belong
+   * here, because mounting them is not free: each one fetches on mount.
+   *
+   * The gate above redirects from an effect, which runs after this subtree
+   * has already rendered. "/" resolves into this group, so a cold start with
+   * no session mounted the dashboard, fired its requests with no token, and
+   * only then bounced to the login screen — two 401s in the server log every
+   * launch, and a frame of somebody else's dashboard before the redirect
+   * landed. Rendering nothing until the answer is in costs one spinner frame
+   * and removes both.
+   */
+  if (groupFor(user) !== "(parent)") return <Settling />;
+
   return (
     <ChildProvider>
       <Tabs

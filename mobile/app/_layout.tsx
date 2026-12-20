@@ -1,12 +1,10 @@
 import { Stack, router, useSegments } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { useEffect } from "react";
-import { ActivityIndicator, View } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import "react-native-reanimated";
 
-import { SessionProvider, useSession } from "../src/session";
-import { T } from "../src/theme";
+import { SessionProvider, Settling, groupFor, pathFor, useSession } from "../src/session";
 
 export { ErrorBoundary } from "expo-router";
 
@@ -28,30 +26,10 @@ const Gate = () => {
     if (starting) return;
     SplashScreen.hideAsync().catch(() => {});
 
-    const group = segments[0];
-    if (!user) {
-      if (group !== "login") router.replace("/login");
-      return;
-    }
-
-    const home = user.role === "TEACHER" ? "/(teacher)" : "/(parent)";
-    const mine = user.role === "TEACHER" ? "(teacher)" : "(parent)";
-
-    /**
-     * An admin or the platform owner can sign in here — the API lets them —
-     * but neither has screens on a phone, so they are shown the parent-side
-     * notices and messages rather than a blank portal.
-     */
-    if (group !== mine) router.replace(home as never);
+    if (segments[0] !== groupFor(user)) router.replace(pathFor(user) as never);
   }, [user, starting, segments]);
 
-  if (starting) {
-    return (
-      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: T.bg }}>
-        <ActivityIndicator size="large" color={T.forest} />
-      </View>
-    );
-  }
+  if (starting) return <Settling />;
 
   return (
     <Stack screenOptions={{ headerShown: false }}>
