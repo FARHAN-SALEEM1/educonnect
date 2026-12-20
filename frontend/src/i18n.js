@@ -101,6 +101,15 @@ const UR = {
   "Paid On": "ادائیگی کی تاریخ",
   Status: "حالت",
   "✓ Nothing Due": "✓ کچھ واجب الادا نہیں",
+  "✓ Paid": "✓ ادا شدہ",
+  "⚠ Overdue": "⚠ میعاد گزر چکی",
+  "⏳ Pending": "⏳ باقی",
+  "⚠ Payment Due": "⚠ ادائیگی واجب الادا",
+  Due: "آخری تاریخ",
+  Receipt: "رسید",
+  Challan: "چالان",
+  "Online payment isn't available yet — fees are recorded by the school office when they receive them.":
+    "آن لائن ادائیگی ابھی دستیاب نہیں — فیس وصول ہونے پر اسکول دفتر خود درج کرتا ہے۔",
   "What the school has billed per period.": "اسکول نے ہر مدت میں کتنا بل کیا۔",
   "{n} invoice": "{n} بل",
   "{n} invoices": "{n} بل",
@@ -222,6 +231,7 @@ const UR = {
 
   // How long ago a message arrived.
   "just now": "ابھی ابھی",
+  "{n} new": "{n} نئے",
   "{n}m ago": "{n} منٹ پہلے",
   "{n}h ago": "{n} گھنٹے پہلے",
   "{n}d ago": "{n} دن پہلے",

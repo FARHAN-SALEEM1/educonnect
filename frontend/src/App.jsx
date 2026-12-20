@@ -308,7 +308,14 @@ const Bdg=({label,color,bg,style={}})=>(
  * Sides follow authorship rather than role, so the same component works in all
  * three portals: your own words on the right, theirs on the left.
  */
+/**
+ * The adapter formats `time` once, in English, and every screen that shows
+ * a message overrides it with `timeAgo(..., t)`. This one did not, so inside
+ * an otherwise Urdu thread each turn was stamped "18h ago" while the list of
+ * threads beside it read گھنٹے پہلے — two clocks on one screen.
+ */
 const MessageThread=({root,meId})=>{
+  useLang();
   const turns=root?[root,...(root.replies??[])]:[];
   /**
    * Keep the newest turn in view.
@@ -328,7 +335,7 @@ const MessageThread=({root,meId})=>{
         return(
           <div key={m.id??i} style={{display:"flex",flexDirection:"column",alignItems:mine?"flex-end":"flex-start"}}>
             <div style={{fontSize:11,color:T.muted,marginBottom:4,padding:"0 4px"}}>
-              {mine?"You":m.from}{m.fromRole?` · ${m.fromRole}`:""} · {m.time}
+              {mine?t("You"):m.from}{m.fromRole?` · ${m.fromRole}`:""} · {timeAgo(m.at,t)||m.time}
             </div>
             <div style={{background:mine?`${T.forest}0E`:T.paper,borderRadius:14,padding:"14px 18px",maxWidth:"min(560px, 88%)",
               fontSize:14,color:T.ink,lineHeight:1.85,border:`1px solid ${mine?`${T.forest}22`:T.border}`,whiteSpace:"pre-wrap"}}>
@@ -603,7 +610,15 @@ const PickList=({label,options,value=[],onChange,empty="Nothing to choose from y
 // ═══════════════════════════════════════════════════════════════════
 // SIDEBAR
 // ═══════════════════════════════════════════════════════════════════
-const Sidebar=({nav,tab,setTab,user,inst,collapsed,setCollapsed,onLogout,lockCollapsed=false})=>{
+/**
+ * `logoutLabel` arrives as a prop for the same reason the phone bar takes
+ * one: the parent portal is translated and the others are not. It was given
+ * to the phone bar and not to this one, so a guardian on a phone read
+ * "لاگ آؤٹ" while the same guardian at a desk read "Logout" at the foot of a
+ * sidebar that was otherwise entirely in Urdu. The translation existed and
+ * was already being worked out; it just never arrived here.
+ */
+const Sidebar=({nav,tab,setTab,user,inst,collapsed,setCollapsed,onLogout,lockCollapsed=false,logoutLabel="Logout"})=>{
   /**
    * A school's own colour, with each field defaulted on its own.
    *
@@ -660,7 +675,7 @@ const Sidebar=({nav,tab,setTab,user,inst,collapsed,setCollapsed,onLogout,lockCol
       <div style={{padding:"10px 10px 14px",borderTop:`1px solid ${T.border}`}}>
         <div {...pressable(onLogout,"Log out")} style={{display:"flex",alignItems:"center",gap:10,padding:collapsed?"12px 16px":"10px 12px",borderRadius:11,cursor:"pointer",color:T.danger,transition:"all .15s",whiteSpace:"nowrap"}}>
           <span style={{fontSize:15,flexShrink:0}}>⏻</span>
-          {!collapsed&&<span style={{fontSize:13,fontWeight:500}}>Logout</span>}
+          {!collapsed&&<span style={{fontSize:13,fontWeight:500}}>{logoutLabel}</span>}
         </div>
       </div>
     </aside>
@@ -1587,7 +1602,8 @@ const Shell=({nav,tab,setTab,user,inst,collapsed,setCollapsed,onLogout,children,
       <style>{css}</style>
       {!phone&&(
         <Sidebar nav={nav} tab={tab} setTab={setTab} user={user} inst={inst}
-          collapsed={isCollapsed} setCollapsed={narrow?()=>{}:setCollapsed} onLogout={onLogout} lockCollapsed={narrow}/>
+          collapsed={isCollapsed} setCollapsed={narrow?()=>{}:setCollapsed} onLogout={onLogout} lockCollapsed={narrow}
+          logoutLabel={logoutLabel??"Logout"}/>
       )}
       <main style={{flex:1,overflowY:"auto",minWidth:0,maxWidth:"100%",animation:"fadeUp .38s ease"}}>
         {/* Someone clicking through four demo portals should never have to
@@ -3240,11 +3256,11 @@ const ParentFeeRow=({fee,onSlip})=>{
         </td>
         <td style={{padding:"12px",fontSize:13,color:T.muted}}>{fee.dueDate||"—"}</td>
         <td style={{padding:"12px",fontSize:13,color:T.muted}}>{fee.date||"—"}</td>
-        <td style={{padding:"12px"}}><Bdg label={fee.status==="paid"?"✓ Paid":fee.status==="overdue"?"⚠ Overdue":"⏳ Pending"} color={c} bg={`${c}15`}/></td>
+        <td style={{padding:"12px"}}><Bdg label={t(fee.status==="paid"?"✓ Paid":fee.status==="overdue"?"⚠ Overdue":"⏳ Pending")} color={c} bg={`${c}15`}/></td>
         <td style={{padding:"12px"}}>
           {fee.id&&(
             <Btn out color={T.blue} onClick={()=>onSlip?.(fee.id)} style={{padding:"5px 12px",fontSize:11}}>
-              {fee.status==="paid"?"Receipt":"Challan"}
+              {t(fee.status==="paid"?"Receipt":"Challan")}
             </Btn>
           )}
         </td>
@@ -9284,7 +9300,7 @@ const ParentPortal=({user,db,onLogout,onReload})=>{
                 {student.fees.slice(0,3).map((f,i)=>(
                   <div key={i} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"7px 0",borderBottom:`1px solid ${T.border}`}}>
                     <span style={{fontSize:12,color:T.muted}}>{f.month}</span>
-                    <Bdg label={f.status==="paid"?"✓ Paid":"⏳ Pending"} color={f.status==="paid"?T.success:T.warning} bg={f.status==="paid"?`${T.success}15`:`${T.warning}15`}/>
+                    <Bdg label={t(f.status==="paid"?"✓ Paid":"⏳ Pending")} color={f.status==="paid"?T.success:T.warning} bg={f.status==="paid"?`${T.success}15`:`${T.warning}15`}/>
                   </div>
                 ))}
                 {(()=>{const due=student.fees.find(f=>f.status==="pending"||f.status==="overdue");
@@ -9626,7 +9642,7 @@ const ParentPortal=({user,db,onLogout,onReload})=>{
                         color:box===id?T.forest:T.muted,background:box===id?`${T.forest}12`:"transparent"}}>{label}</span>
                   ))}
                 </div>
-                <Bdg label={`${msgs.filter(m=>m.unread).length} new`} color={T.clay} bg={`${T.clay}15`}/>
+                <Bdg label={tn("{n} new",msgs.filter(m=>m.unread).length)} color={T.clay} bg={`${T.clay}15`}/>
               </div>
               <div style={{flex:1,overflowY:"auto"}}>
                 {!boxMsgs.length&&(
@@ -9725,14 +9741,14 @@ const ParentPortal=({user,db,onLogout,onReload})=>{
                 const next=unpaid[unpaid.length-1];
                 return(
                   <Crd style={{padding:"22px",border:`1.5px solid ${T.warning}55`,background:`linear-gradient(135deg,#fff,${T.warning}05)`}}>
-                    <div style={{fontSize:10,fontWeight:700,color:T.warning,letterSpacing:"1.5px",textTransform:"uppercase",marginBottom:10}}>⚠ Payment Due</div>
+                    <div style={{fontSize:10,fontWeight:700,color:T.warning,letterSpacing:"1.5px",textTransform:"uppercase",marginBottom:10}}>{t("⚠ Payment Due")}</div>
                     <div style={{fontFamily:"Georgia,serif",fontSize:24,fontWeight:800,color:T.ink}}>Rs. {total.toLocaleString()}</div>
                     <div style={{fontSize:12,color:T.muted,marginTop:4,marginBottom:16,lineHeight:1.6}}>
                       {unpaid.map(f=>f.month).join(" · ")}
-                      {next?.dueDate&&<><br/>Due {next.dueDate}</>}
+                      {next?.dueDate&&<><br/>{t("Due")} {next.dueDate}</>}
                     </div>
                     <div style={{fontSize:11.5,color:T.muted,lineHeight:1.6,marginBottom:12}}>
-                      Online payment isn't available yet — fees are recorded by the school office when they receive them.
+                      {t("Online payment isn't available yet — fees are recorded by the school office when they receive them.")}
                     </div>
                     <Btn out color={T.forest} full onClick={()=>{
                       if(!downloadCsv(stamped(`fees-${student.name.replace(/\W+/g,"-").toLowerCase()}`,"csv"),
