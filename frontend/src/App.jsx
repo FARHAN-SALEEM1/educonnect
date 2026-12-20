@@ -3268,7 +3268,17 @@ const FeeSlipModal=({invoiceId,onClose})=>{
     return()=>{dead=true;};
   },[invoiceId]);
 
-  const day=(iso)=>iso?new Date(iso).toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"}):"—";
+  /**
+   * `atUtc` for a value that is a calendar day rather than a moment.
+   *
+   * A due date is stored at midnight UTC, so reading it on the browser's own
+   * clock printed a challan due on the 10th as the 9th for anyone west of
+   * Greenwich — on the slip a family takes to the bank, while the office's
+   * own screen said the 10th. A payment time is a real moment and stays
+   * local, which is why this is a choice and not a blanket switch.
+   */
+  const day=(iso,atUtc=false)=>iso?new Date(iso).toLocaleDateString("en-GB",
+    {...(atUtc&&{timeZone:"UTC"}),day:"numeric",month:"short",year:"numeric"}):"—";
 
   const net=inv?(inv.net??inv.amount):0;
   const paid=inv?.paidAmount??0;
@@ -3306,7 +3316,7 @@ const FeeSlipModal=({invoiceId,onClose})=>{
               <div><span style={{color:T.muted}}>Student</span> <b style={{color:T.ink}}>{inv.student?.name}</b></div>
               <div><span style={{color:T.muted}}>Roll No</span> <b style={{color:T.ink}}>{inv.student?.rollNo??"—"}</b></div>
               <div><span style={{color:T.muted}}>Class</span> <b style={{color:T.ink}}>{inv.student?.grade} {inv.student?.section}</b></div>
-              <div><span style={{color:T.muted}}>{cleared?"Received on":"Due date"}</span> <b style={{color:T.ink}}>{day(cleared?inv.paidAt:inv.dueDate)}</b></div>
+              <div><span style={{color:T.muted}}>{cleared?"Received on":"Due date"}</span> <b style={{color:T.ink}}>{cleared?day(inv.paidAt):day(inv.dueDate,true)}</b></div>
             </div>
 
             <div style={{borderTop:`1px dashed ${T.border}`,paddingTop:10}}>
@@ -3549,10 +3559,16 @@ const ReportCardModal=({studentId,onClose})=>{
   },[studentId,term,session]);
 
   const money=(n)=>`Rs. ${Number(n||0).toLocaleString("en-PK")}`;
+  /**
+   * Dates on this document are days, not moments — a date of birth most of
+   * all. Read on the browser's clock, a child born on the 1st was printed as
+   * born on the last day of the month before, on a document a school signs.
+   */
   const day=(iso)=>{
     if(!iso)return "—";
     const d=new Date(iso);
-    return Number.isNaN(d.getTime())?"—":d.toLocaleDateString("en-GB",{day:"2-digit",month:"short",year:"numeric"});
+    return Number.isNaN(d.getTime())?"—"
+      :d.toLocaleDateString("en-GB",{timeZone:"UTC",day:"2-digit",month:"short",year:"numeric"});
   };
 
   // The server already computes the headline rate, counting a late arrival as
@@ -6352,10 +6368,22 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
       }
     };
 
+    /**
+     * Whole days from today to the end date, counted as a calendar would.
+     *
+     * This rounded the remaining milliseconds up, so a trial ending on the
+     * 2nd read "14 days left" on the 20th — thirteen days away — right beside
+     * the sentence naming that very date. Whichever of the two a school
+     * planned its payment by, the other made it late. Both now agree.
+     */
     const daysLeft=(iso)=>{
       if(!iso)return null;
-      const ms=new Date(iso).getTime()-Date.now();
-      return ms<=0?0:Math.ceil(ms/86400000);
+      const end=new Date(iso), now=new Date();
+      const days=Math.round(
+        (Date.UTC(end.getFullYear(),end.getMonth(),end.getDate())
+          -Date.UTC(now.getFullYear(),now.getMonth(),now.getDate()))/86400000
+      );
+      return days<=0?0:days;
     };
 
     const STATUS_LOOK={
