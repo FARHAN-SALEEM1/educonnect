@@ -79,3 +79,19 @@ export const projectedAverage = (subjects: SubjectRow[] = []): number | null => 
 /** 1 = information, 2 = worth a look, 3 = needs attention. */
 export const severityLabel = (severity?: number) =>
   (severity ?? 1) >= 3 ? "NEEDS ATTENTION" : severity === 2 ? "WATCH" : "INFO";
+
+/**
+ * What makes one of a teacher's classes that class and not another.
+ *
+ * A subject is one row in the database however many sections take it, so
+ * `subjectId` alone is not an identity: a teacher who has English with both
+ * 6 A and 6 B gets the same id twice. Keyed on it, React warned about
+ * duplicate keys; compared on it, the class pickers on Attendance and Grade
+ * Entry lit up two chips at once, leaving the teacher no way to tell which
+ * register they were about to mark.
+ */
+export const classKey = (c: {
+  subjectId?: string | null;
+  grade?: string | null;
+  section?: string | null;
+}) => `${c.grade ?? ""}|${c.section ?? ""}|${c.subjectId ?? ""}`;

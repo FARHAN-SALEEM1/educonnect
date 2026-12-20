@@ -162,6 +162,17 @@ export const myClasses = asyncHandler(async (req, res) => {
     include: {
       enrollments: {
         where: liveEnrolmentFilter(rosterSessionId),
+        /**
+         * Register order, because this list is a register.
+         *
+         * Unordered, Postgres returned the rows however they happened to
+         * sit, and two children of one class came back twenty-five places
+         * from where their roll numbers put them. A teacher entering marks
+         * down a class list does not expect the third child to appear
+         * twenty-eighth, and a mark typed against the wrong name is the
+         * kind of mistake nobody catches until a report card is printed.
+         */
+        orderBy: [{ student: { rollNo: "asc" } }, { student: { name: "asc" } }],
         include: {
           student: {
             select: { id: true, name: true, grade: true, section: true, rollNo: true, code: true },

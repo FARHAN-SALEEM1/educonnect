@@ -4,6 +4,7 @@ import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 
 import { api } from "../../src/api";
 import { T } from "../../src/theme";
 import { Btn, Card, Empty, Screen } from "../../src/ui";
+import { classKey } from "../../src/insight";
 
 type Klass = {
   subjectId: string;
@@ -95,10 +96,10 @@ export default function GradeEntry() {
           contentContainerStyle={{ gap: 8 }}
         >
           {classes.map((c) => {
-            const on = c.subjectId === picked?.subjectId;
+            const on = picked != null && classKey(c) === classKey(picked);
             return (
               <TouchableOpacity
-                key={c.subjectId}
+                key={classKey(c)}
                 onPress={() => {
                   setPicked(c);
                   setMarks({});

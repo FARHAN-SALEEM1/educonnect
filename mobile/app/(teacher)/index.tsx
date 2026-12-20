@@ -1,11 +1,12 @@
-import { Link, router } from "expo-router";
-import { useCallback, useEffect, useState } from "react";
+import { Link, router, useFocusEffect } from "expo-router";
+import { useCallback, useState } from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 
 import { api } from "../../src/api";
 import { useSession } from "../../src/session";
 import { T } from "../../src/theme";
 import { Card, Empty, Screen, SectionTitle, Stat } from "../../src/ui";
+import { classKey } from "../../src/insight";
 
 type Klass = {
   subjectId: string;
@@ -51,9 +52,20 @@ export default function MyClasses() {
       .finally(() => setLoading(false));
   }, []);
 
-  useEffect(() => {
-    load();
-  }, [load]);
+  /**
+   * Reload whenever this screen comes back into view.
+   *
+   * The tab bar keeps every screen mounted, so a single load on mount meant
+   * the dashboard went on showing the numbers it fetched when the app
+   * started. Read a message and come back and it still said one unread,
+   * directly contradicting the Messages tab a thumb's width below it.
+   * Pull-to-refresh fixed it, but only for a reader who thought to try.
+   */
+  useFocusEffect(
+    useCallback(() => {
+      load();
+    }, [load])
+  );
 
   const pending = dash?.kpis?.attendancePendingToday ?? 0;
 
@@ -106,7 +118,7 @@ export default function MyClasses() {
       ) : (
         classes.map((c) => (
           <TouchableOpacity
-            key={c.subjectId}
+            key={classKey(c)}
             activeOpacity={0.9}
             onPress={() => router.push("/roster")}
           >

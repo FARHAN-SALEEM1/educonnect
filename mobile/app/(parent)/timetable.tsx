@@ -25,6 +25,14 @@ type Day = { dayOfWeek: number; day: string; periods: Period[] };
  * server pins that from the session, so this screen sends no filter and
  * cannot be made to ask for another class.
  */
+/**
+ * The room is printed exactly as the school typed it.
+ *
+ * It is a free-text field: this database holds "Room 6A", "8-A", "36" and
+ * "R-101" side by side. Prefixing the word turned the first into "Room Room
+ * 6A" and the third into "Room 36". The web portal has always printed the
+ * value as written, and now so does this.
+ */
 export default function ParentTimetable() {
   const { children } = useChild();
   const [days, setDays] = useState<Day[]>([]);
@@ -76,7 +84,7 @@ export default function ParentTimetable() {
                   <View style={{ flex: 1 }}>
                     <Text style={s.subject}>{p.subject}</Text>
                     <Text style={s.note}>
-                      {[p.teacher, p.room ? `Room ${p.room}` : null].filter(Boolean).join("  \u00b7  ") ||
+                      {[p.teacher, p.room].filter(Boolean).join("  \u00b7  ") ||
                         "No teacher assigned"}
                     </Text>
                   </View>

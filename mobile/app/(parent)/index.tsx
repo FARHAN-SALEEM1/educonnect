@@ -1,4 +1,4 @@
-import { Link } from "expo-router";
+import { Link, useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 
@@ -52,9 +52,20 @@ export default function ParentDashboard() {
       .finally(() => setLoading(false));
   }, []);
 
-  useEffect(() => {
-    load();
-  }, [load]);
+  /**
+   * Reload whenever this screen comes back into view.
+   *
+   * The tab bar keeps every screen mounted, so a single load on mount meant
+   * the dashboard went on showing the numbers it fetched when the app
+   * started. Read a message and come back and it still said one unread,
+   * directly contradicting the Messages tab a thumb's width below it.
+   * Pull-to-refresh fixed it, but only for a reader who thought to try.
+   */
+  useFocusEffect(
+    useCallback(() => {
+      load();
+    }, [load])
+  );
 
 
   const row = data?.children.find((c) => c.id === child?.id) ?? data?.children[0];

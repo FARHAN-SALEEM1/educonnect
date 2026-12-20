@@ -4,6 +4,7 @@ import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-nati
 import { api } from "../../src/api";
 import { T, statusColour } from "../../src/theme";
 import { Btn, Card, Empty, Screen } from "../../src/ui";
+import { classKey } from "../../src/insight";
 
 type Klass = { subjectId: string; subject: string; grade: string; section: string; label: string };
 type Row = { id: string; name: string; rollNo: string; status: string | null };
@@ -112,10 +113,10 @@ export default function Attendance() {
           contentContainerStyle={{ gap: 8 }}
         >
           {classes.map((c) => {
-            const on = c.subjectId === picked?.subjectId;
+            const on = picked != null && classKey(c) === classKey(picked);
             return (
               <TouchableOpacity
-                key={c.subjectId}
+                key={classKey(c)}
                 onPress={() => setPicked(c)}
                 activeOpacity={0.85}
                 style={[s.chip, on && { backgroundColor: T.forest, borderColor: T.forest }]}

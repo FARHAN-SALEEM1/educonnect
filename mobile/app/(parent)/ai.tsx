@@ -101,7 +101,19 @@ export default function ParentAi() {
               {subjects.map((sub, i) => {
                 const now = sub.score ?? null;
                 const pred = sub.predicted ?? null;
-                const up = pred != null && now != null && pred > now;
+                /**
+                 * Which way the forecast points, compared on the figures
+                 * actually printed.
+                 *
+                 * This was `pred > now`, so a subject holding steady was
+                 * painted the same red as one falling away — and because
+                 * both numbers are rounded for the screen, two rows reading
+                 * an identical "Now 73%  →  73%" came out in different
+                 * colours on decimals the reader cannot see. The Grades tab
+                 * has always had three answers; so does this one now.
+                 */
+                const move =
+                  pred == null || now == null ? 0 : Math.round(pred) - Math.round(now);
                 return (
                   <View key={`${sub.name}-${i}`} style={s.subRow}>
                     <View style={[s.chip, { backgroundColor: `${sub.color ?? T.forest}18` }]}>
@@ -119,12 +131,21 @@ export default function ParentAi() {
                       <Text
                         style={[
                           s.pred,
-                          { color: pred == null ? T.muted : up ? T.success : T.danger },
+                          {
+                            color:
+                              pred == null || move === 0
+                                ? T.muted
+                                : move > 0
+                                  ? T.success
+                                  : T.danger,
+                          },
                         ]}
                       >
                         {pred == null ? "\u2014" : `${Math.round(pred)}%`}
                       </Text>
-                      <Text style={s.subNote}>{pred == null ? "No forecast" : "Predicted"}</Text>
+                      <Text style={s.subNote}>
+                        {pred == null ? "No forecast" : move === 0 ? "Steady" : "Predicted"}
+                      </Text>
                     </View>
                   </View>
                 );
