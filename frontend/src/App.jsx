@@ -604,7 +604,21 @@ const PickList=({label,options,value=[],onChange,empty="Nothing to choose from y
 // SIDEBAR
 // ═══════════════════════════════════════════════════════════════════
 const Sidebar=({nav,tab,setTab,user,inst,collapsed,setCollapsed,onLogout,lockCollapsed=false})=>{
-  const ic=inst||{name:"EduConnect HQ",logo:"✦",color:T.ink};
+  /**
+   * A school's own colour, with each field defaulted on its own.
+   *
+   * This fell back to the whole object only when there was no institute at
+   * all, so a real school that had never picked a colour got `undefined`
+   * instead of the default. Every use of it then failed quietly, and the one
+   * that mattered was the sidebar: the active page's pill is white text on
+   * `ic.color`, which with no colour is white text on nothing. The page you
+   * were looking at was the one nav item you could not read, and the pill
+   * naming the signed-in user disappeared with it.
+   *
+   * Only the seeded demo schools carried a colour, so every school that
+   * signed up through the product saw this and no demo ever did.
+   */
+  const ic={name:inst?.name??"EduConnect HQ",logo:inst?.logo??"✦",color:inst?.color??T.ink};
   return(
     <aside style={{width:collapsed?64:236,background:T.card,borderRight:`1px solid ${T.border}`,display:"flex",flexDirection:"column",flexShrink:0,transition:"width .25s cubic-bezier(.4,0,.2,1)",overflow:"hidden",position:"sticky",top:0,height:"100vh",zIndex:50}}>
       {/* Logo */}
@@ -1394,6 +1408,25 @@ const ChildSwitcher=({children:kids,value,onChange})=>{
   );
 };
 
+/**
+ * Closes a portal's open dialog when the screen behind it changes.
+ *
+ * Every portal keeps its dialogs at the shell, outside the tab they were
+ * opened from, so they outlived it: a result card opened on Grades stayed up
+ * over Notices when the parent clicked away, and because the dialog's own
+ * backdrop covers the sidebar, the only way on was the × they had just
+ * navigated to avoid. Same for the admin's recycle bin and the teacher's
+ * notice composer.
+ *
+ * The setters are read through a ref so that passing them inline does not
+ * make this fire on every render — the screen changing is the only reason to
+ * close anything.
+ */
+const useCloseOnTab=(tab,...close)=>{
+  const fns=useRef(close);
+  fns.current=close;
+  useEffect(()=>{fns.current.forEach(f=>f?.(null));},[tab]);
+};
 const useHashTab=(fallback,valid)=>{
   const rawHash=()=>window.location.hash.replace(/^#\/?/,"").split("?")[0];
   const read=()=>{
@@ -3863,6 +3896,7 @@ const SuperAdmin=({user,db,setDb,onLogout,onReload})=>{
   const[col,setCol]=useState(false);
   const[modal,setModal]=useState(null);
   const[selInst,setSelInst]=useState(null);
+  useCloseOnTab(tab,setModal);
   const nav=[{id:"dashboard",label:"Dashboard",icon:"⊞"},{id:"institutes",label:"Institutes",icon:"🏫"},{id:"revenue",label:"Revenue",icon:"◑"},{id:"users",label:"Users",icon:"◉"},{id:"settings",label:"Settings",icon:"⚙"}];
   const insts=db.institutes;
   // Plans and KPIs come from the API; PLANS is only the landing-page fallback.
@@ -5644,6 +5678,7 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
   const[bin,setBin]=useState(null);
   /** Student id whose result card is open, or null. */
   const[reportCard,setReportCard]=useState(null);
+  useCloseOnTab(tab,setModal,setReportCard,setBin);
   const[noticeBusy,setNoticeBusy]=useState("");
 
   /**
@@ -7927,6 +7962,7 @@ const TeacherPortal=({user,db,onLogout,onReload,onUser})=>{
   /** A student's result card, opened from the class roster. */
   const[reportCard,setReportCard]=useState(null);
   const[modal,setModal]=useState(null);
+  useCloseOnTab(tab,setReportCard,setModal,setNoticeModal);
   const inst=db.institutes.find(i=>i.id===user.inst)||db.institutes[0];
   const teacher=db.teachers.find(t=>t.id===user.ref)||db.teachers[0];
   const myStudents=db.students.filter(s=>s.instId===user.inst);
@@ -8971,8 +9007,11 @@ const ParentPortal=({user,db,onLogout,onReload})=>{
   const[selSub,setSelSub]=useState(null);
   /** The child's result card, opened from the Grades screen. */
   const[reportCard,setReportCard]=useState(null);
+  useCloseOnTab(tab,setReportCard);
   const inst=db.institutes.find(i=>i.id===user.inst)||db.institutes[0];
   const parent=db.parents.find(p=>p.id===user.ref)||db.parents[0];
+  /** This school's notices, hoisted so the empty board can say so. */
+  const schoolNotices=db.notices.filter(n=>n.instId===user.inst);
   /**
    * Which child this guardian is looking at.
    *
@@ -9749,8 +9788,20 @@ const ParentPortal=({user,db,onLogout,onReload})=>{
       {tab==="notices"&&(
         <div style={{animation:"fadeUp .35s"}}>
           <SecHead pre={t("School")} title={t("Notices & Announcements")}/>
+          {/*
+            A board with nothing on it rendered as a heading over blank page.
+            A parent cannot post a notice, so there was no way to tell an
+            empty board from a broken one. The teacher's board already says
+            so; this one did not.
+          */}
+          {!schoolNotices.length&&(
+            <Crd style={{padding:"40px",textAlign:"center",color:T.muted,fontSize:13,lineHeight:1.7}}>
+              {t("Nothing on the school board right now.")}<br/>
+              {t("Holidays, exam dates and events posted by the office will appear here.")}
+            </Crd>
+          )}
           <div style={{display:"grid",gridTemplateColumns:"repeat(2,1fr)",gap:16}}>
-            {db.notices.filter(n=>n.instId===user.inst).map(n=>(
+            {schoolNotices.map(n=>(
               <Crd key={n.id} onClick={()=>setSelNotice(selNotice===n.id?null:n.id)} style={{padding:"24px",border:selNotice===n.id?`1.5px solid ${T.forest}55`:`1px solid ${T.border}`,cursor:"pointer",transition:"border-color .15s"}}>
                 <div style={{display:"flex",justifyContent:"space-between",marginBottom:10}}><Bdg label={t(n.cat)} color={catC(n.cat)} bg={`${catC(n.cat)}15`}/><span style={{fontSize:12,color:T.muted}}>{n.date}</span></div>
                 <div style={{fontFamily:"Georgia,serif",fontSize:16,fontWeight:700,color:T.ink,marginBottom:8,lineHeight:1.3}}>{n.title}</div>
@@ -9790,16 +9841,16 @@ const ParentPortal=({user,db,onLogout,onReload})=>{
                 <div style={{fontSize:14,fontWeight:700,color:T.ink,marginBottom:18}}>{t("Personal Information")}</div>
                 <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:14}}>
                   {[[t("Full Name"),student.name],[t("Date of Birth"),student.dob],[t("Blood Group"),student.blood],[t("Phone"),student.phone]].map(([l,v])=>(
-                    <div key={l}><div style={{fontSize:10,color:T.muted,fontWeight:700,marginBottom:5,textTransform:"uppercase",letterSpacing:".5px"}}>{l}</div><div style={{fontSize:14,color:T.ink,fontWeight:500}}>{v}</div></div>
+                    <div key={l}><div style={{fontSize:10,color:T.muted,fontWeight:700,marginBottom:5,textTransform:"uppercase",letterSpacing:".5px"}}>{l}</div><div style={{fontSize:14,color:T.ink,fontWeight:500}}>{v||"—"}</div></div>
                   ))}
-                  <div style={{gridColumn:"1/-1"}}><div style={{fontSize:10,color:T.muted,fontWeight:700,marginBottom:5,textTransform:"uppercase",letterSpacing:".5px"}}>{t("Address")}</div><div style={{fontSize:14,color:T.ink,fontWeight:500}}>{student.address}</div></div>
+                  <div style={{gridColumn:"1/-1"}}><div style={{fontSize:10,color:T.muted,fontWeight:700,marginBottom:5,textTransform:"uppercase",letterSpacing:".5px"}}>{t("Address")}</div><div style={{fontSize:14,color:T.ink,fontWeight:500}}>{student.address||"—"}</div></div>
                 </div>
               </Crd>
               <Crd style={{padding:"26px"}}>
                 <div style={{fontSize:14,fontWeight:700,color:T.ink,marginBottom:18}}>{t("Parent / Guardian")}</div>
                 <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:14}}>
                   {[[t("Name"),parent?.name],[t("Email"),parent?.email],[t("Phone"),parent?.phone],[t("Relation"),parent?.rel]].map(([l,v])=>(
-                    <div key={l}><div style={{fontSize:10,color:T.muted,fontWeight:700,marginBottom:5,textTransform:"uppercase",letterSpacing:".5px"}}>{l}</div><div style={{fontSize:13,color:T.ink,fontWeight:500}}>{v}</div></div>
+                    <div key={l}><div style={{fontSize:10,color:T.muted,fontWeight:700,marginBottom:5,textTransform:"uppercase",letterSpacing:".5px"}}>{l}</div><div style={{fontSize:13,color:T.ink,fontWeight:500}}>{v||"—"}</div></div>
                   ))}
                 </div>
               </Crd>

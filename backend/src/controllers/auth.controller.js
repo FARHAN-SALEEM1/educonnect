@@ -218,6 +218,10 @@ export const signup = asyncHandler(async (req, res) => {
         phone,
         address: address ?? null,
         approxStudents: approxStudents ?? null,
+        // The colour its portals are themed in. Left null, a school came out
+        // monochrome next to the seeded demos, which is not the product the
+        // demo sold it; it can change this under Settings whenever it likes.
+        color: "#2D6A4F",
         // The number the school asked for becomes its actual seat cap, never
         // above what the chosen plan allows. Previously this was collected and
         // then ignored, so every school silently inherited the plan maximum.
