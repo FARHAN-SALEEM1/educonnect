@@ -527,11 +527,41 @@ export const me = asyncHandler(async (req, res) => {
 
 /** PATCH /api/auth/me */
 export const updateProfile = asyncHandler(async (req, res) => {
-  const user = await prisma.user.update({
-    where: { id: req.user.id },
-    data: req.body,
-    include: USER_INCLUDE,
+  const { name, phone } = req.body;
+
+  const user = await prisma.$transaction(async (tx) => {
+    const updated = await tx.user.update({
+      where: { id: req.user.id },
+      data: req.body,
+      include: USER_INCLUDE,
+    });
+
+    /**
+     * A teacher and a parent each keep their own name and phone alongside
+     * the login's, and every screen that shows them reads the staff or
+     * guardian record, not the login. Writing only the login meant a teacher
+     * could change their phone, be told "Profile updated", and watch the
+     * card directly above the form go on showing nothing at all.
+     *
+     * The admin side has kept the two in step since it was written; this is
+     * the same thing in the other direction.
+     */
+    const mirror = {
+      ...(name !== undefined && { name }),
+      ...(phone !== undefined && { phone }),
+    };
+    if (Object.keys(mirror).length) {
+      if (updated.teacher) {
+        await tx.teacher.update({ where: { id: updated.teacher.id }, data: mirror });
+      }
+      if (updated.parent) {
+        await tx.parent.update({ where: { id: updated.parent.id }, data: mirror });
+      }
+    }
+
+    return updated;
   });
+
   return ok(res, publicUser(user), "Profile updated");
 });
 

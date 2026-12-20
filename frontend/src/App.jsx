@@ -673,7 +673,7 @@ const Sidebar=({nav,tab,setTab,user,inst,collapsed,setCollapsed,onLogout,lockCol
       </nav>
       {/* Logout */}
       <div style={{padding:"10px 10px 14px",borderTop:`1px solid ${T.border}`}}>
-        <div {...pressable(onLogout,"Log out")} style={{display:"flex",alignItems:"center",gap:10,padding:collapsed?"12px 16px":"10px 12px",borderRadius:11,cursor:"pointer",color:T.danger,transition:"all .15s",whiteSpace:"nowrap"}}>
+        <div {...pressable(onLogout,logoutLabel)} style={{display:"flex",alignItems:"center",gap:10,padding:collapsed?"12px 16px":"10px 12px",borderRadius:11,cursor:"pointer",color:T.danger,transition:"all .15s",whiteSpace:"nowrap"}}>
           <span style={{fontSize:15,flexShrink:0}}>⏻</span>
           {!collapsed&&<span style={{fontSize:13,fontWeight:500}}>{logoutLabel}</span>}
         </div>
@@ -8523,6 +8523,15 @@ const TeacherPortal=({user,db,onLogout,onReload,onUser})=>{
     const[f,setF]=useState({name:user.name??"",phone:user.phone??teacher?.phone??""});
     const[saving,setSaving]=useState(false);
     const[e2,setE2]=useState("");
+    /**
+     * Editing a field clears whatever the server last said.
+     *
+     * These were only cleared on the next submit, so the red box from a
+     * failed attempt sat under the form while the reader corrected the very
+     * thing it complained about — telling them they had it wrong when they
+     * had just put it right.
+     */
+    const edit=(fn)=>{setF(fn);setE2("");setProfileNote("");};
 
     const vName=f.name?nameError(f.name,"Name"):"";
     const vPhone=f.phone?phoneError(f.phone,{required:false}):"";
@@ -8547,8 +8556,8 @@ const TeacherPortal=({user,db,onLogout,onReload,onUser})=>{
       <Crd style={{padding:"26px"}}>
         <div style={{fontSize:14,fontWeight:700,color:T.ink,marginBottom:18}}>Edit Profile</div>
         <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
-          <Inp label="Full Name" value={f.name} onChange={e=>setF(v=>({...v,name:e.target.value}))}/>
-          <Inp label="Phone" value={f.phone} onChange={e=>setF(v=>({...v,phone:e.target.value}))} placeholder="03001234567" maxLength={11}/>
+          <Inp label="Full Name" value={f.name} onChange={e=>edit(v=>({...v,name:e.target.value}))}/>
+          <Inp label="Phone" value={f.phone} onChange={e=>edit(v=>({...v,phone:e.target.value}))} placeholder="03001234567" maxLength={11}/>
         </div>
         <div style={{marginBottom:14}}>
           <div style={{fontSize:11,fontWeight:700,color:T.muted,marginBottom:5,textTransform:"uppercase",letterSpacing:".6px"}}>Email</div>
@@ -8568,7 +8577,8 @@ const TeacherPortal=({user,db,onLogout,onReload,onUser})=>{
   /** Change own password. The API signs out every other device on success. */
   const ChangePasswordCard=()=>{
     const[f,setF]=useState({current:"",next:"",confirm:""});
-    const s=(k,v)=>setF(x=>({...x,[k]:v}));
+    /** Typing clears the last verdict — see EditProfileCard above. */
+    const s=(k,v)=>{setF(x=>({...x,[k]:v}));setE2("");setDone("");};
     const[saving,setSaving]=useState(false);
     const[e2,setE2]=useState("");
     const[done,setDone]=useState("");
