@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
 import { api } from "../../src/api";
+import { day } from "../../src/dates";
 import { ChildPicker, useChild } from "../../src/child";
 import { t, tn, useLang } from "../../src/i18n";
 import { T, rupees } from "../../src/theme";
@@ -23,24 +24,6 @@ type Invoice = {
 
 const statusColour = (s: string) =>
   s === "PAID" ? T.success : s === "OVERDUE" ? T.danger : s === "PARTIAL" ? T.warning : T.clay;
-
-/**
- * A date the school wrote down, or a moment that happened.
- *
- * A due date is a date and nothing more: the API stores 10 December as
- * midnight UTC on the 10th. Read in any timezone behind UTC that lands on
- * the 9th, so a guardian was shown a deadline a day earlier than the one
- * the office set, and a day earlier than the web portal printed. `atUtc`
- * reads it back as the day it was written. A payment's `paidAt` is a real
- * instant and belongs in the reader's own timezone, so it stays the default.
- */
-const day = (iso: string, atUtc = false) =>
-  new Date(iso).toLocaleDateString("en-GB", {
-    ...(atUtc && { timeZone: "UTC" }),
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  });
 
 export default function Fees() {
   useLang();

@@ -15,6 +15,7 @@ import path from "node:path";
 
 const ROOT = path.join(import.meta.dirname, "..");
 const DICT = path.join(ROOT, "src", "i18n.ts");
+const EOL = fs.readFileSync(DICT, "utf8").includes("\r\n") ? "\r\n" : "\n";
 
 const sources = [];
 (function walk(dir) {
@@ -28,10 +29,28 @@ const sources = [];
   }
 })(ROOT);
 
-/** The table's own keys, quoted or bare, as the object literal writes them. */
+/**
+ * The table's own keys, quoted or bare, as the object literal writes them.
+ *
+ * Read from inside `UR` and nowhere else. This used to scan the whole file
+ * for any line indented two spaces, which counted `store`'s members as
+ * translations and — the reason it changed — blessed a batch of keys that
+ * had been appended into the body of `useLang` instead of the table. The
+ * file did not even compile, and this check still said every phrase was
+ * translated. A positional scan cannot tell a dictionary entry from a line
+ * that merely looks like one.
+ */
 const dict = fs.readFileSync(DICT, "utf8");
+const opens = dict.indexOf("const UR");
+const from = dict.indexOf("{", opens);
+const to = dict.indexOf(`${EOL}};`, from);
+if (opens === -1 || to === -1) {
+  console.error("i18n: could not find the UR table in src/i18n.ts");
+  process.exit(1);
+}
+const table = dict.slice(from, to);
 const known = new Set();
-for (const m of dict.matchAll(/^ {2}(?:"((?:[^"\\]|\\.)*)"|([A-Za-z][A-Za-z0-9_]*)):\s/gm)) {
+for (const m of table.matchAll(/^ {2}(?:"((?:[^"\\]|\\.)*)"|([A-Za-z][A-Za-z0-9_]*)):\s/gm)) {
   known.add(m[1] !== undefined ? JSON.parse(`"${m[1]}"`) : m[2]);
 }
 
@@ -80,6 +99,7 @@ const DYNAMIC = {
   ],
   "severity (severityLabel in src/insight.ts)": ["NEEDS ATTENTION", "WATCH", "INFO"],
   "the reader's own role (ROLE_LABEL in src/screens/Profile.tsx)": ["Parent"],
+  "the default exam terms (DEFAULT_TERMS in backend term.service.js)": ["First Term", "Mid Term", "Final Term"],
 };
 for (const [source, words] of Object.entries(DYNAMIC)) {
   for (const word of words) if (!used.has(word)) used.set(word, source);

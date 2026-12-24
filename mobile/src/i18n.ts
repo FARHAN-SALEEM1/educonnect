@@ -231,6 +231,31 @@ const UR: Record<string, string> = {
   "{n}m ago": "{n} منٹ پہلے",
   "{n}h ago": "{n} گھنٹے پہلے",
   "{n}d ago": "{n} دن پہلے",
+
+  // ── the result card ────────────────────────────────────────
+  "Result Card": "رزلٹ کارڈ",
+  "See the full result card": "مکمل رزلٹ کارڈ دیکھیں",
+  "Marks, attendance and position": "نمبر، حاضری اور پوزیشن",
+  "No result card to show yet.": "ابھی دکھانے کے لیے کوئی رزلٹ کارڈ نہیں۔",
+  "Whole year": "پورا سال",
+  // The three terms every school starts with. A school that renames one gets
+  // its own word back, in whatever it typed, which is right.
+  "First Term": "پہلا ٹرم",
+  "Mid Term": "نصف سالانہ",
+  "Final Term": "سالانہ",
+  GRADE: "گریڈ",
+  POSITION: "پوزیشن",
+  PASSED: "کامیاب",
+  "NOT PASSED": "ناکام",
+  "{n} of {v} subjects passed": "{v} میں سے {n} مضامین میں کامیاب",
+  "pass mark {n}%": "پاس نمبر {n}%",
+  SUBJECTS: "مضامین",
+  "No marks were recorded for this period.": "اس مدت کے لیے کوئی نمبر درج نہیں ہوئے۔",
+  "from {n} assessments": "{n} ٹیسٹ سے",
+  "from {n} assessment": "{n} ٹیسٹ سے",
+  "not marked": "درج نہیں",
+  "Outstanding for this period": "اس مدت کے واجب الادا",
+  Issued: "جاری کردہ",
 };
 
 const KEY = "educonnect.lang";

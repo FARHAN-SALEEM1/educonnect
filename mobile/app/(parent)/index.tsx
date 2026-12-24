@@ -210,19 +210,30 @@ export default function ParentDashboard() {
 
       <SectionTitle>{t("MORE")}</SectionTitle>
       <Card style={{ paddingVertical: 4 }}>
+        {/**
+         * Translated here, at the words themselves, rather than by wrapping
+         * `title` where it is drawn. `scripts/check-i18n.mjs` only sees a
+         * literal written inside the `t(...)` call, so with the wrap at the
+         * other end this whole list was invisible to it: five rows that were
+         * translated by hand and never verified again, and a sixth could be
+         * added with no Urdu at all and the check would still pass. The
+         * paths stay bare literals because expo-router types `href` off
+         * them.
+         */}
         {(
           [
-            ["/attendance", "Attendance", "Every day marked this session"],
-            ["/timetable", "Timetable", "The week\u2019s lessons"],
-            ["/ai", "AI report", "Predictions and what to work on"],
-            ["/profile", "Profile", "Your details and password"],
+            ["/report", t("Result Card"), t("Marks, attendance and position")],
+            ["/attendance", t("Attendance"), t("Every day marked this session")],
+            ["/timetable", t("Timetable"), t("The week\u2019s lessons")],
+            ["/ai", t("AI report"), t("Predictions and what to work on")],
+            ["/profile", t("Profile"), t("Your details and password")],
           ] as const
         ).map(([href, title, note]) => (
           <Link key={href} href={href} asChild>
             <TouchableOpacity style={s.navRow} activeOpacity={0.7}>
               <View style={{ flex: 1 }}>
-                <Text style={s.navTitle}>{t(title)}</Text>
-                <Text style={s.navNote}>{t(note)}</Text>
+                <Text style={s.navTitle}>{title}</Text>
+                <Text style={s.navNote}>{note}</Text>
               </View>
               <Text style={s.chev}>{"\u203A"}</Text>
             </TouchableOpacity>

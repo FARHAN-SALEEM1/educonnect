@@ -86,6 +86,7 @@ export default function ParentTabs() {
         <Tabs.Screen name="attendance" options={{ href: null }} />
         <Tabs.Screen name="timetable" options={{ href: null }} />
         <Tabs.Screen name="ai" options={{ href: null }} />
+        <Tabs.Screen name="report" options={{ href: null }} />
         <Tabs.Screen name="profile" options={{ href: null }} />
       </Tabs>
     </ChildProvider>
