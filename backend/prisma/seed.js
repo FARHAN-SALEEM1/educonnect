@@ -11,6 +11,8 @@ import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import dotenv from "dotenv";
 
+import { PLANS } from "./plans.js";
+
 dotenv.config();
 
 /**
@@ -78,44 +80,6 @@ const predict = (cur, prev) =>
 // ────────────────────────────────────────────────────────────────
 // 1. Plans
 // ────────────────────────────────────────────────────────────────
-const PLANS = [
-  {
-    id: "starter",
-    name: "Starter",
-    price: 29999,
-    maxStudents: 200,
-    color: T.blue,
-    // Only features that exist. SMS, API access, multi-branch, white-label
-    // and online payments were advertised here and are not built.
-    features: [
-      "Up to 200 students", "Attendance tracking", "Fee management",
-      "Parent & Teacher portals", "Reports & CSV exports", "Email support",
-    ],
-  },
-  {
-    id: "growth",
-    name: "Growth",
-    price: 49999,
-    maxStudents: 800,
-    color: T.forest,
-    popular: true,
-    features: [
-      "Up to 800 students", "Everything in Starter", "Performance insights",
-      "Advanced fee management", "Bulk student import", "Priority support",
-    ],
-  },
-  {
-    id: "elite",
-    name: "Elite",
-    price: 79999,
-    maxStudents: 9999,
-    color: T.purple,
-    features: [
-      "Unlimited students", "Everything in Growth", "Full insight suite",
-      "Institute logo & colours", "Dedicated account manager",
-    ],
-  },
-];
 
 const INSTITUTES = [
   {
@@ -324,6 +288,37 @@ async function main() {
   }
   console.log(`   ✓ ${INSTITUTES.length} institutes`);
 
+  /**
+   * Each institute's current academic session.
+   *
+   * Enrollments and exam terms are required to belong to one, so without
+   * this the seed cannot write a single enrollment — which is what it had
+   * been doing since sessions were introduced. The existing databases were
+   * repaired with scripts/backfill-enrollment-sessions.js and the seed was
+   * never brought along, so `npm run setup` worked for everyone who already
+   * had data and failed for everyone starting fresh.
+   *
+   * April to March, named like "2026-27", because that is the Pakistani
+   * academic year and what the live rows look like. Derived from today
+   * rather than written down, so a seed run next year does not quietly
+   * produce a session that ended months ago.
+   */
+  const now = new Date();
+  const startYear = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+  const sessions = {};
+  for (const inst of INSTITUTES) {
+    sessions[inst.code] = await prisma.academicSession.create({
+      data: {
+        instituteId: institutes[inst.code].id,
+        name: `${startYear}-${String((startYear + 1) % 100).padStart(2, "0")}`,
+        startsOn: new Date(Date.UTC(startYear, 3, 1)),
+        endsOn: new Date(Date.UTC(startYear + 1, 2, 31)),
+        isCurrent: true,
+      },
+    });
+  }
+  console.log(`   ✓ ${INSTITUTES.length} academic sessions (${sessions.INS001.name})`);
+
   const bhs = institutes.INS001;
   const lacas = institutes.INS002;
   const tcs = institutes.INS003;
@@ -448,6 +443,7 @@ async function main() {
         data: {
           studentId: student.id,
           subjectId: subject.id,
+          academicSessionId: sessions.INS001.id,
           currentScore: score.current,
           previousScore: score.previous,
           letterGrade: letterGrade(score.current),
