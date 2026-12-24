@@ -26,8 +26,8 @@ import { env } from "../config/env.js";
  * ── Known limitation ────────────────────────────────────────────────────
  * These counters live in this process's memory. They reset when the server
  * restarts, and a multi-instance deployment would get one budget per instance.
- * That is a deliberate trade for this deployment: render.yaml runs a single
- * web service, and a shared store means adding Redis — a whole external
+ * That is a deliberate trade for this deployment: railway.json runs a
+ * single API service, and a shared store means adding Redis — a whole external
  * dependency to pay for, operate and monitor.
  *
  * If this ever runs on more than one instance, this file is the thing to

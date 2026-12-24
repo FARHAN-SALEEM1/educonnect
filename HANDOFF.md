@@ -174,7 +174,7 @@ educonnect direct app/
 ├── frontend/
 │   └── src/  App.jsx, api/(client.js, endpoints.js), hooks/useDb.js,
 │              adapters/legacy.js, utils/download.js
-├── DEPLOYMENT.md, render.yaml, .gitignore
+├── DEPLOYMENT.md, .gitignore
 ```
 
 **Kaise run hota hai:** dono dev servers `preview_start` se chalte hain (`.claude/launch.json` mein `frontend` aur `backend` entries). **Bash se dev server mat chalana.**
@@ -1590,7 +1590,8 @@ na jaye, aur production khud aise database ke sath **start hi nahi hoti** jismei
 accounts hon (`src/config/demo-guard.js`). Ye guard jaan boojh kar rakha gaya hai — user
 ne sarahatan kaha usay na hataya jaye.
 
-`render.yaml` `VITE_ENABLE_DEMO` set nahi karta, is liye pilot deployment saaf hai.
+`VITE_ENABLE_DEMO` kahin set nahi hai — na `frontend/vercel.json` mein, na Vercel
+ke variables mein — is liye pilot deployment saaf hai.
 
 ### Ek test badla — jaan boojh kar
 
