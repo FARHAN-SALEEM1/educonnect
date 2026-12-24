@@ -235,6 +235,32 @@ const UR = {
   "{n}m ago": "{n} منٹ پہلے",
   "{n}h ago": "{n} گھنٹے پہلے",
   "{n}d ago": "{n} دن پہلے",
+
+  // The guardian's own account — the same wording the phone uses, since a
+  // guardian meets these two cards on both and should not have to learn a
+  // second word for the same field. mobile/src/i18n.ts holds the other copy.
+  Account: "اکاؤنٹ",
+  "Your Sign-in": "آپ کا سائن اِن",
+  "Edit Profile": "پروفائل میں تبدیلی",
+  "Full Name": "پورا نام",
+  "Update Profile": "پروفائل اپ ڈیٹ کریں",
+  "Saving\u2026": "محفوظ ہو رہا ہے…",
+  "Profile updated.": "آپ کی تفصیل اپ ڈیٹ ہو گئی۔",
+  "Could not update your profile.": "آپ کی پروفائل اپ ڈیٹ نہیں ہو سکی۔",
+  "Your sign-in address. Ask an admin to change it.":
+    "آپ کا ای میل پتہ اسکول دفتر تبدیل کرتا ہے — اسی سے آپ سائن اِن کرتے ہیں۔",
+  "Change Password": "پاس ورڈ تبدیل کریں",
+  "Current Password": "موجودہ پاس ورڈ",
+  "New Password": "نیا پاس ورڈ",
+  "Confirm New Password": "نیا پاس ورڈ دوبارہ",
+  "Min 8 characters": "کم از کم 8 حروف",
+  "Update Password": "پاس ورڈ اپ ڈیٹ کریں",
+  "Updating\u2026": "تبدیل ہو رہا ہے…",
+  "The two new passwords don't match.":
+    "نیا پاس ورڈ اور اس کی تصدیق آپس میں نہیں ملتے۔",
+  "Password changed. Your other devices have been signed out.":
+    "پاس ورڈ تبدیل ہو گیا۔ اس اکاؤنٹ والے باقی تمام آلات سائن آؤٹ ہو گئے ہیں۔",
+  "Could not change your password.": "آپ کا پاس ورڈ تبدیل نہیں ہو سکا۔",
 };
 
 const KEY = "ec-lang";

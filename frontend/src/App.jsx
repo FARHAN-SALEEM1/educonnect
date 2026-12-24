@@ -7969,6 +7969,129 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
 // ═══════════════════════════════════════════════════════════════════
 // TEACHER PORTAL
 // ═══════════════════════════════════════════════════════════════════
+/**
+ * The signed-in person's own account: their name and phone, and their
+ * password.
+ *
+ * These were written inside TeacherPortal and so were a teacher's alone. A
+ * parent had no way to change their own password anywhere in the web app —
+ * `changePassword` was called from exactly one place in it — while the same
+ * parent could do it on the phone. The "Profile" tab on the parent's side
+ * shows their child, not them, so there was nowhere for it to hide either.
+ *
+ * Lifted here rather than copied into the second portal: the copy nobody is
+ * looking at is the one that keeps the old validation rule.
+ *
+ * `t` is passed in rather than imported. The guardian is the only reader who
+ * can switch this app to Urdu, the choice is kept in localStorage, and a
+ * teacher signing in on the same browser afterwards still has "ur" set — so
+ * a card that translated itself would hand Urdu to a teacher who never asked
+ * for it and has no switch to turn it off. The parent's portal passes the
+ * real `t`; portals that are not translated pass `asIs`.
+ */
+const asIs=(x)=>x;
+
+/**
+ * Name and phone go to PATCH /auth/me. Email isn't editable here — it is the
+ * sign-in identity and the API deliberately doesn't accept it on this route,
+ * so the field is shown read-only rather than as a control that does nothing.
+ */
+const EditProfileCard=({user,onUser,email,phoneFallback,note,setNote,t})=>{
+  const[f,setF]=useState({name:user.name??"",phone:user.phone??phoneFallback??""});
+  const[saving,setSaving]=useState(false);
+  const[e2,setE2]=useState("");
+  /**
+   * Editing a field clears whatever the server last said.
+   *
+   * These were only cleared on the next submit, so the red box from a
+   * failed attempt sat under the form while the reader corrected the very
+   * thing it complained about — telling them they had it wrong when they
+   * had just put it right.
+   */
+  const edit=(fn)=>{setF(fn);setE2("");setNote("");};
+
+  const vName=f.name?nameError(f.name,"Name"):"";
+  const vPhone=f.phone?phoneError(f.phone,{required:false}):"";
+
+  const save=async()=>{
+    setSaving(true);setE2("");setNote("");
+    try{
+      const updated=await api.auth.updateProfile({name:f.name.trim(),phone:f.phone.trim()||null});
+      // Feedback lives on the portal, not here: pushing the new user up
+      // re-runs the data load, which remounts this card and would wipe any
+      // state it held.
+      setNote(t("Profile updated."));
+      onUser?.({...user,...toLegacyUser(updated)});
+    }catch(x){
+      setE2(x.errors?.[0]?.message||x.message||t("Could not update your profile."));
+    }finally{
+      setSaving(false);
+    }
+  };
+
+  return(
+    <Crd style={{padding:"26px"}}>
+      <div style={{fontSize:14,fontWeight:700,color:T.ink,marginBottom:18}}>{t("Edit Profile")}</div>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
+        <Inp label={t("Full Name")} value={f.name} onChange={e=>edit(v=>({...v,name:e.target.value}))}/>
+        <Inp label={t("Phone")} value={f.phone} onChange={e=>edit(v=>({...v,phone:e.target.value}))} placeholder="03001234567" maxLength={11}/>
+      </div>
+      <div style={{marginBottom:14}}>
+        <div style={{fontSize:11,fontWeight:700,color:T.muted,marginBottom:5,textTransform:"uppercase",letterSpacing:".6px"}}>{t("Email")}</div>
+        <div style={{padding:"10px 14px",borderRadius:10,border:`1.5px solid ${T.border}`,fontSize:13,color:T.muted,background:T.paper}}>{email}</div>
+        <div style={{fontSize:11.5,color:T.muted,marginTop:5}}>{t("Your sign-in address. Ask an admin to change it.")}</div>
+      </div>
+      {[vName,vPhone].filter(Boolean).map(m=>(
+        <div key={m} style={{background:`${T.danger}0D`,color:T.danger,borderRadius:9,padding:"8px 12px",fontSize:12,marginBottom:8,border:`1px solid ${T.danger}25`}}>{m}</div>
+      ))}
+      {e2&&<div style={{background:`${T.danger}12`,color:T.danger,borderRadius:10,padding:"10px 14px",fontSize:13,marginBottom:12,border:`1px solid ${T.danger}30`}}>{e2}</div>}
+      {note&&<div style={{background:`${T.success}12`,color:T.success,borderRadius:10,padding:"10px 14px",fontSize:13,marginBottom:12,border:`1px solid ${T.success}30`}}>✓ {note}</div>}
+      <Btn full onClick={save} disabled={saving||!f.name.trim()||Boolean(vName||vPhone)} style={{padding:"11px",marginTop:4}}>{saving?t("Saving…"):t("Update Profile")}</Btn>
+    </Crd>
+  );
+};
+
+/** Change own password. The API signs out every other device on success. */
+const ChangePasswordCard=({t})=>{
+  const[f,setF]=useState({current:"",next:"",confirm:""});
+  /** Typing clears the last verdict — see EditProfileCard above. */
+  const s=(k,v)=>{setF(x=>({...x,[k]:v}));setE2("");setDone("");};
+  const[saving,setSaving]=useState(false);
+  const[e2,setE2]=useState("");
+  const[done,setDone]=useState("");
+
+  const vNext=f.next?passwordError(f.next):"";
+  const mismatch=f.confirm&&f.next!==f.confirm?t("The two new passwords don't match."):"";
+
+  const save=async()=>{
+    setSaving(true);setE2("");setDone("");
+    try{
+      const r=await api.auth.changePassword(f.current,f.next);
+      setF({current:"",next:"",confirm:""});
+      setDone(r?.message||t("Password changed. Your other devices have been signed out."));
+    }catch(x){
+      setE2(x.errors?.[0]?.message||x.message||t("Could not change your password."));
+    }finally{
+      setSaving(false);
+    }
+  };
+
+  return(
+    <Crd style={{padding:"26px"}}>
+      <div style={{fontSize:14,fontWeight:700,color:T.ink,marginBottom:18}}>{t("Change Password")}</div>
+      <Inp label={t("Current Password")} type="password" value={f.current} onChange={e=>s("current",e.target.value)} placeholder="••••••••"/>
+      <Inp label={t("New Password")} type="password" value={f.next} onChange={e=>s("next",e.target.value)} placeholder={t("Min 8 characters")}/>
+      <Inp label={t("Confirm New Password")} type="password" value={f.confirm} onChange={e=>s("confirm",e.target.value)} placeholder="••••••••"/>
+      {[vNext,mismatch].filter(Boolean).map(m=>(
+        <div key={m} style={{background:`${T.danger}0D`,color:T.danger,borderRadius:9,padding:"8px 12px",fontSize:12,marginBottom:8,border:`1px solid ${T.danger}25`}}>{m}</div>
+      ))}
+      {e2&&<div style={{background:`${T.danger}12`,color:T.danger,borderRadius:10,padding:"10px 14px",fontSize:13,marginBottom:12,border:`1px solid ${T.danger}30`}}>{e2}</div>}
+      {done&&<div style={{background:`${T.success}12`,color:T.success,borderRadius:10,padding:"10px 14px",fontSize:13,marginBottom:12,border:`1px solid ${T.success}30`}}>✓ {done}</div>}
+      <Btn full onClick={save} disabled={saving||!f.current||!f.next||!f.confirm||Boolean(vNext||mismatch)} style={{padding:"11px",marginTop:4}}>{saving?t("Updating…"):t("Update Password")}</Btn>
+    </Crd>
+  );
+};
+
 const TEACHER_TABS=["dashboard","classes","gradebook","attendance","messages","notices","profile"];
 
 const TeacherPortal=({user,db,onLogout,onReload,onUser})=>{
@@ -8514,107 +8637,6 @@ const TeacherPortal=({user,db,onLogout,onReload,onUser})=>{
     );
   };
 
-  /**
-   * Name and phone go to PATCH /auth/me. Email isn't editable here — it is the
-   * sign-in identity and the API deliberately doesn't accept it on this route,
-   * so the field is shown read-only rather than as a control that does nothing.
-   */
-  const EditProfileCard=()=>{
-    const[f,setF]=useState({name:user.name??"",phone:user.phone??teacher?.phone??""});
-    const[saving,setSaving]=useState(false);
-    const[e2,setE2]=useState("");
-    /**
-     * Editing a field clears whatever the server last said.
-     *
-     * These were only cleared on the next submit, so the red box from a
-     * failed attempt sat under the form while the reader corrected the very
-     * thing it complained about — telling them they had it wrong when they
-     * had just put it right.
-     */
-    const edit=(fn)=>{setF(fn);setE2("");setProfileNote("");};
-
-    const vName=f.name?nameError(f.name,"Name"):"";
-    const vPhone=f.phone?phoneError(f.phone,{required:false}):"";
-
-    const save=async()=>{
-      setSaving(true);setE2("");setProfileNote("");
-      try{
-        const updated=await api.auth.updateProfile({name:f.name.trim(),phone:f.phone.trim()||null});
-        // Feedback lives on the portal, not here: pushing the new user up
-        // re-runs the data load, which remounts this card and would wipe any
-        // state it held.
-        setProfileNote("Profile updated.");
-        onUser?.({...user,...toLegacyUser(updated)});
-      }catch(x){
-        setE2(x.errors?.[0]?.message||x.message||"Could not update your profile.");
-      }finally{
-        setSaving(false);
-      }
-    };
-
-    return(
-      <Crd style={{padding:"26px"}}>
-        <div style={{fontSize:14,fontWeight:700,color:T.ink,marginBottom:18}}>Edit Profile</div>
-        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
-          <Inp label="Full Name" value={f.name} onChange={e=>edit(v=>({...v,name:e.target.value}))}/>
-          <Inp label="Phone" value={f.phone} onChange={e=>edit(v=>({...v,phone:e.target.value}))} placeholder="03001234567" maxLength={11}/>
-        </div>
-        <div style={{marginBottom:14}}>
-          <div style={{fontSize:11,fontWeight:700,color:T.muted,marginBottom:5,textTransform:"uppercase",letterSpacing:".6px"}}>Email</div>
-          <div style={{padding:"10px 14px",borderRadius:10,border:`1.5px solid ${T.border}`,fontSize:13,color:T.muted,background:T.paper}}>{teacher?.email||user.email}</div>
-          <div style={{fontSize:11.5,color:T.muted,marginTop:5}}>Your sign-in address. Ask an admin to change it.</div>
-        </div>
-        {[vName,vPhone].filter(Boolean).map(m=>(
-          <div key={m} style={{background:`${T.danger}0D`,color:T.danger,borderRadius:9,padding:"8px 12px",fontSize:12,marginBottom:8,border:`1px solid ${T.danger}25`}}>{m}</div>
-        ))}
-        {e2&&<div style={{background:`${T.danger}12`,color:T.danger,borderRadius:10,padding:"10px 14px",fontSize:13,marginBottom:12,border:`1px solid ${T.danger}30`}}>{e2}</div>}
-        {profileNote&&<div style={{background:`${T.success}12`,color:T.success,borderRadius:10,padding:"10px 14px",fontSize:13,marginBottom:12,border:`1px solid ${T.success}30`}}>✓ {profileNote}</div>}
-        <Btn full onClick={save} disabled={saving||!f.name.trim()||Boolean(vName||vPhone)} style={{padding:"11px",marginTop:4}}>{saving?"Saving…":"Update Profile"}</Btn>
-      </Crd>
-    );
-  };
-
-  /** Change own password. The API signs out every other device on success. */
-  const ChangePasswordCard=()=>{
-    const[f,setF]=useState({current:"",next:"",confirm:""});
-    /** Typing clears the last verdict — see EditProfileCard above. */
-    const s=(k,v)=>{setF(x=>({...x,[k]:v}));setE2("");setDone("");};
-    const[saving,setSaving]=useState(false);
-    const[e2,setE2]=useState("");
-    const[done,setDone]=useState("");
-
-    const vNext=f.next?passwordError(f.next):"";
-    const mismatch=f.confirm&&f.next!==f.confirm?"The two new passwords don't match.":"";
-
-    const save=async()=>{
-      setSaving(true);setE2("");setDone("");
-      try{
-        const r=await api.auth.changePassword(f.current,f.next);
-        setF({current:"",next:"",confirm:""});
-        setDone(r?.message||"Password changed. Your other devices have been signed out.");
-      }catch(x){
-        setE2(x.errors?.[0]?.message||x.message||"Could not change your password.");
-      }finally{
-        setSaving(false);
-      }
-    };
-
-    return(
-      <Crd style={{padding:"26px"}}>
-        <div style={{fontSize:14,fontWeight:700,color:T.ink,marginBottom:18}}>Change Password</div>
-        <Inp label="Current Password" type="password" value={f.current} onChange={e=>s("current",e.target.value)} placeholder="••••••••"/>
-        <Inp label="New Password" type="password" value={f.next} onChange={e=>s("next",e.target.value)} placeholder="Min 8 characters"/>
-        <Inp label="Confirm New Password" type="password" value={f.confirm} onChange={e=>s("confirm",e.target.value)} placeholder="••••••••"/>
-        {[vNext,mismatch].filter(Boolean).map(m=>(
-          <div key={m} style={{background:`${T.danger}0D`,color:T.danger,borderRadius:9,padding:"8px 12px",fontSize:12,marginBottom:8,border:`1px solid ${T.danger}25`}}>{m}</div>
-        ))}
-        {e2&&<div style={{background:`${T.danger}12`,color:T.danger,borderRadius:10,padding:"10px 14px",fontSize:13,marginBottom:12,border:`1px solid ${T.danger}30`}}>{e2}</div>}
-        {done&&<div style={{background:`${T.success}12`,color:T.success,borderRadius:10,padding:"10px 14px",fontSize:13,marginBottom:12,border:`1px solid ${T.success}30`}}>✓ {done}</div>}
-        <Btn full onClick={save} disabled={saving||!f.current||!f.next||!f.confirm||Boolean(vNext||mismatch)} style={{padding:"11px",marginTop:4}}>{saving?"Updating…":"Update Password"}</Btn>
-      </Crd>
-    );
-  };
-
   const nav=[
     {id:"dashboard",label:"Dashboard",  icon:"⊞"},
     {id:"classes",  label:"My Classes", icon:"▦"},
@@ -8947,8 +8969,9 @@ const TeacherPortal=({user,db,onLogout,onReload,onUser})=>{
               </Crd>
             </div>
             <div style={{display:"flex",flexDirection:"column",gap:14}}>
-              <EditProfileCard/>
-              <ChangePasswordCard/>
+              <EditProfileCard user={user} onUser={onUser} email={teacher?.email||user.email}
+                phoneFallback={teacher?.phone} note={profileNote} setNote={setProfileNote} t={asIs}/>
+              <ChangePasswordCard t={asIs}/>
             </div>
           </div>
         </div>
@@ -8985,10 +9008,13 @@ const PARENT_TABS=["dashboard","attendance","grades","ai","messages","fees","tim
  */
 const insightsAsked=new Set();
 
-const ParentPortal=({user,db,onLogout,onReload})=>{
+const ParentPortal=({user,db,onLogout,onReload,onUser})=>{
   // Repaints this portal when the guardian changes language.
   useLang();
   const[tab,setTab]=useHashTab("dashboard",PARENT_TABS);
+  /* Held here, not in the card: saving pushes the new user up, which
+     reloads this portal and remounts the card, taking its state with it. */
+  const[profileNote,setProfileNote]=useState("");
   const[col,setCol]=useState(false);
   // The challan or receipt a guardian asked to print.
   const[feeSlip,setFeeSlip]=useState(null);
@@ -9914,6 +9940,19 @@ const ParentPortal=({user,db,onLogout,onReload})=>{
                   {t("Message the school →")}
                 </Btn>
               </Crd>
+            </div>
+          </div>
+
+          {/* The tab above this is the child's profile. A guardian's own
+              account had no home anywhere in the web app, so changing their
+              password meant signing out and using the forgot-password mail —
+              for something a teacher could do in two fields. */}
+          <div style={{marginTop:26}}>
+            <SecHead pre={t("Account")} title={t("Your Sign-in")}/>
+            <div className="ec-pair" style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:18}}>
+              <EditProfileCard user={user} onUser={onUser} email={parent?.email||user.email}
+                phoneFallback={parent?.phone} note={profileNote} setNote={setProfileNote} t={t}/>
+              <ChangePasswordCard t={t}/>
             </div>
           </div>
         </div>
