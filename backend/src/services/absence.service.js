@@ -1,6 +1,7 @@
 import { prisma } from "../config/prisma.js";
 import { env } from "../config/env.js";
 import { sendAbsenceAlert, notSent } from "./email.service.js";
+import { sendAbsenceAlertSms } from "./sms.service.js";
 import { notificationEnabled } from "../utils/notifications.js";
 
 /**
@@ -55,6 +56,7 @@ export async function alertGuardiansOfAbsence({ instituteId, studentIds, date, a
           id: true,
           name: true,
           email: true,
+          phone: true,
           user: { select: { id: true, isActive: true } },
         },
       },
@@ -133,12 +135,38 @@ export async function alertGuardiansOfAbsence({ instituteId, studentIds, date, a
         }).catch(() => notSent("delivery-failed"))
       : notSent("no-email");
 
+    /**
+     * The same news by text, which for most guardians here is the only one
+     * of the three that will actually be read today. The in-app message
+     * needs them to open the portal and the email needs them to open an
+     * inbox; a parent who finds out at 4pm that their child never arrived
+     * at school has been told too late to do anything with it.
+     *
+     * Deliberately not conditional on the email having failed. These are
+     * three different people's habits, not three attempts at one delivery,
+     * and the "Attendance alerts" toggle above already governs all of them.
+     *
+     * `sendAbsenceAlertSms` never throws and reports its own refusals — a
+     * missing number, an unconfigured gateway — so there is nothing to
+     * catch here. A guardian who cannot be reached must not fail the
+     * register the teacher is in the middle of saving.
+     */
+    const text = await sendAbsenceAlertSms({
+      to: parent.phone,
+      instituteName: institute.name,
+      date: readable,
+      students: children,
+    });
+
     recipients.push({
       parent: parent.name,
       email: parent.email,
       students: children.length,
       messaged,
       emailed: delivery.delivered,
+      texted: text.delivered,
+      // Named so a school can tell "no number on file" from "gateway down".
+      textReason: text.delivered ? null : text.reason,
     });
   }
 

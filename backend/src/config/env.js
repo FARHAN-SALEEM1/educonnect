@@ -13,6 +13,16 @@ if (missing.length) {
   process.exit(1);
 }
 
+/**
+ * The SMS gateways this build can actually talk to.
+ *
+ * Lives here rather than in services/sms/ because this is what validates
+ * SMS_PROVIDER, and a list that validates has to be the one that is true.
+ * services/sms/index.js imports it and asserts its registry covers it, so
+ * the two cannot drift apart silently.
+ */
+export const KNOWN_SMS_PROVIDERS = ["console", "twilio", "gateway"];
+
 const num = (value, fallback) => {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : fallback;
@@ -126,6 +136,55 @@ if (process.env.NODE_ENV === "production") {
    */
   if (!process.env.SENTRY_DSN) {
     advisories.push("SENTRY_DSN is not set — a server fault goes to the console and nowhere else");
+  }
+
+  /**
+   * A half-configured SMS gateway is fatal for the same reason a
+   * half-configured mailer is: it fails per message, silently, and the
+   * school is told the reminders went out. Not having one at all is only an
+   * advisory — SMS is optional, and a school that never turns it on is not
+   * misled about anything.
+   */
+  const smsProvider = String(process.env.SMS_PROVIDER || "console").toUpperCase();
+
+  /**
+   * A misspelt provider is the worst of the three outcomes. The server
+   * starts, `smsEnabled()` answers true because the value is not "console",
+   * the UI offers to text guardians, and every send fails at the point where
+   * the failure is swallowed. Caught here instead, at the one moment somebody
+   * is watching the logs.
+   */
+  if (!KNOWN_SMS_PROVIDERS.includes(smsProvider.toLowerCase())) {
+    weak.push(
+      `SMS_PROVIDER="${process.env.SMS_PROVIDER}" is not a provider this build knows about — ` +
+        `use one of: ${KNOWN_SMS_PROVIDERS.join(", ")}`
+    );
+  }
+
+  if (smsProvider === "TWILIO") {
+    if (!process.env.SMS_TWILIO_ACCOUNT_SID || !process.env.SMS_TWILIO_AUTH_TOKEN) {
+      weak.push("SMS_PROVIDER=twilio needs SMS_TWILIO_ACCOUNT_SID and SMS_TWILIO_AUTH_TOKEN — every send would fail");
+    }
+    if (!process.env.SMS_FROM && !process.env.SMS_TWILIO_MESSAGING_SERVICE_SID) {
+      weak.push("SMS_PROVIDER=twilio needs SMS_FROM (a Twilio number in E.164) or SMS_TWILIO_MESSAGING_SERVICE_SID");
+    }
+    if (/^[A-Za-z]/.test(process.env.SMS_FROM || "")) {
+      weak.push(`SMS_FROM is a word (${process.env.SMS_FROM}) — alphanumeric sender IDs are not deliverable to Pakistani numbers without a registered mask; use a Twilio number in E.164`);
+    }
+  } else if (smsProvider === "GATEWAY") {
+    if (!process.env.SMS_GATEWAY_URL) {
+      weak.push("SMS_PROVIDER=gateway needs SMS_GATEWAY_URL — every send would fail");
+    }
+    /**
+     * Local gateways routinely answer HTTP 200 with the failure in the body.
+     * Without a marker to look for, an account out of credit reports every
+     * message as delivered — see services/sms/gateway.js.
+     */
+    if (!process.env.SMS_GATEWAY_SUCCESS_CONTAINS) {
+      advisories.push("SMS_GATEWAY_SUCCESS_CONTAINS is not set — a gateway that answers 200 with an error in the body will be read as success");
+    }
+  } else if (smsProvider === "CONSOLE") {
+    advisories.push("SMS_PROVIDER is console — absence alerts and fee reminders are logged, not sent to guardians");
   }
 
   /**
@@ -328,6 +387,37 @@ export const env = {
    * it. Clamped rather than trusted, because a stray "50" meaning "50%"
    * would otherwise ask the SDK to sample every request fifty times over.
    */
+  /**
+   * SMS. Optional; `console` writes to the log and sends nothing.
+   *
+   * `maxSegments` is a spend guard rather than a formatting rule. These
+   * messages fan out to every guardian at once, so a template that grows
+   * past one segment doubles a school's bill for the whole sweep. Two
+   * leaves room for a long school name without letting a runaway template
+   * through. See services/sms.service.js.
+   */
+  sms: {
+    provider: process.env.SMS_PROVIDER || "console",
+    from: process.env.SMS_FROM || "",
+    maxSegments: Math.max(num(process.env.SMS_MAX_SEGMENTS, 2), 1),
+    twilio: {
+      accountSid: process.env.SMS_TWILIO_ACCOUNT_SID || "",
+      authToken: process.env.SMS_TWILIO_AUTH_TOKEN || "",
+      messagingServiceSid: process.env.SMS_TWILIO_MESSAGING_SERVICE_SID || "",
+    },
+    gateway: {
+      url: process.env.SMS_GATEWAY_URL || "",
+      method: String(process.env.SMS_GATEWAY_METHOD || "GET").toUpperCase(),
+      format: String(process.env.SMS_GATEWAY_FORMAT || "form").toLowerCase(),
+      toField: process.env.SMS_GATEWAY_TO_FIELD || "to",
+      textField: process.env.SMS_GATEWAY_TEXT_FIELD || "text",
+      fromField: process.env.SMS_GATEWAY_FROM_FIELD || "",
+      params: process.env.SMS_GATEWAY_PARAMS || "",
+      numberFormat: String(process.env.SMS_GATEWAY_NUMBER_FORMAT || "country").toLowerCase(),
+      successContains: process.env.SMS_GATEWAY_SUCCESS_CONTAINS || "",
+    },
+  },
+
   sentry: {
     dsn: process.env.SENTRY_DSN || "",
     environment:

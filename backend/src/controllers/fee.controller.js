@@ -7,6 +7,7 @@ import { periodLabel } from "../utils/academics.js";
 import { netAmount, balanceOf } from "../utils/fees.js";
 import { studentScopeWhere } from "../utils/access.js";
 import { sendFeeReminder } from "../services/email.service.js";
+import { sendFeeReminderSms } from "../services/sms.service.js";
 import { notificationEnabled } from "../utils/notifications.js";
 import { DEFAULT_TIMEZONE, dateOnly, todayIn } from "../utils/dates.js";
 import { count } from "../utils/plural.js";
@@ -546,6 +547,24 @@ export const sendFeeReminders = asyncHandler(async (req, res) => {
       })),
     });
 
+    /**
+     * The reminder by text as well, carrying the total and nothing else.
+     *
+     * The email above itemises every challan by child and title. That
+     * belongs in an inbox and not on a lock screen, where it is read by
+     * whoever happens to be holding the phone — so the SMS says what is
+     * owed and where to pay it, and leaves the breakdown to the portal the
+     * guardian signs into.
+     *
+     * `parent.phone` is loaded already: the invoice query uses `include`
+     * on the guardian, which brings every scalar with it.
+     */
+    const text = await sendFeeReminderSms({
+      to: parent.phone,
+      instituteName,
+      total,
+    });
+
     recipients.push({
       parent: parent.name,
       email: parent.email,
@@ -553,6 +572,8 @@ export const sendFeeReminders = asyncHandler(async (req, res) => {
       total,
       messaged: Boolean(parent.user?.id && parent.user.isActive),
       emailed: delivery.delivered,
+      texted: text.delivered,
+      textReason: text.delivered ? null : text.reason,
     });
   }
 
