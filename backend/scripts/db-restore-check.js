@@ -93,7 +93,34 @@ const pg = (tool, args, extraEnv = {}) =>
     let err = "";
     child.stderr.on("data", (d) => (err += d));
     child.stdout.on("data", () => {});
-    child.on("error", reject);
+
+    /**
+     * Say which tool, and where it was found.
+     *
+     * This used to reject with the raw error, and the whole of its message
+     * is "spawn UNKNOWN" — no tool, no path, nothing but the step heading
+     * above it. The first rehearsal on this machine failed in exactly that
+     * way and the output could not say which of the four tools had not
+     * started, or whether the restore itself was broken. During an incident
+     * that is the difference between a glance and an investigation, and an
+     * incident is the only time anybody reads this.
+     *
+     * UNKNOWN earns its own line. On Windows it is what a first-time
+     * executable launch looks like when something is holding it — it did
+     * not recur on any later run here — and the useful instruction is to
+     * run the drill again, not to go looking for a bug in the restore.
+     */
+    child.on("error", (e) =>
+      reject(
+        new Error(
+          `${tool} could not be started (${tools[tool]}): ${e.code ?? e.message}` +
+            (e.code === "UNKNOWN"
+              ? " — on Windows this is often a security tool holding a first-time launch." +
+                " The restore itself is untested either way, so run the drill again."
+              : "")
+        )
+      )
+    );
     child.on("exit", (code) =>
       code === 0 ? resolve() : reject(new Error(`${tool} exited ${code}: ${err.trim().slice(0, 400)}`))
     );
