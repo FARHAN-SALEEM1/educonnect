@@ -6,6 +6,7 @@ import { useDb, fetchAll } from "./hooks/useDb.js";
 import { timeAgo, shortDay, toLegacyMessage, toLegacyUser } from "./adapters/legacy.js";
 import { downloadCsv, downloadJson, stamped } from "./utils/download.js";
 import { readImportSheet, IMPORT_COLUMNS, importTemplateRows } from "./utils/csv.js";
+import { identify } from "./sentry.js";
 import {
   emailError, phoneError, nameError, passwordError, positiveIntError,
 } from "./utils/validate.js";
@@ -10065,6 +10066,21 @@ export default function App() {
   useEffect(()=>{window.scrollTo(0,0);},[screen]);
 
   const{db,loading,error,reload}=useDb(user);
+
+  /**
+   * Tell error reporting who is acting, so a browser error says which role
+   * and which school it came from.
+   *
+   * Watching the state rather than calling this from `login` and `logout`:
+   * those are two of four ways `user` changes — restoring a session on boot
+   * and a session expiring mid-visit are the others, and the second is the
+   * one most likely to be near an error worth reading. An effect covers all
+   * four and cannot fall out of step with a fifth.
+   *
+   * The id and role travel; the name and email on the same object do not.
+   * See `sentry.js`.
+   */
+  useEffect(()=>{identify(user);},[user]);
 
   const login=u=>{setUser(u);setScreen("app");};
 

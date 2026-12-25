@@ -107,6 +107,34 @@ if (config.dsn) {
     sendDefaultPii: false,
 
     /**
+     * The collection policy, stated rather than inherited.
+     *
+     * `sendDefaultPii` does not govern this. At 11.29.0
+     * `resolveDataCollectionOptions` reads only `dataCollection`, and its own
+     * defaults turn everything on: cookies, request and response headers,
+     * request and response bodies, query strings, and database query
+     * parameters. `sendDefaultPii: false` is not in that resolution at all —
+     * which is worth knowing, because believing otherwise is the natural
+     * reading of the name.
+     *
+     * `beforeSend` already strips these from the event, and the test proves
+     * it does. This stops them being gathered in the first place, which is
+     * the better place to stop them: a scrubber only removes what it was
+     * told to look for, and `databaseQueryData` — Prisma query parameters,
+     * which on this system are the values of student records — is not
+     * something it was told to look for.
+     */
+    dataCollection: {
+      userInfo: false,
+      cookies: false,
+      httpHeaders: { request: false, response: false },
+      httpBodies: [],
+      urlQueryParams: false,
+      databaseQueryData: false,
+      stackFrameVariables: false,
+    },
+
+    /**
      * No local variables in stack frames.
      *
      * Also the default. With it on, the frame that threw inside a marks
