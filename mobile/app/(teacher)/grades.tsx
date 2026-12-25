@@ -29,6 +29,18 @@ export default function GradeEntry() {
   const [picked, setPicked] = useState<Klass | null>(null);
   const [title, setTitle] = useState("");
   const [type, setType] = useState<(typeof TYPES)[number]>("QUIZ");
+  /**
+   * Which exam term these marks belong to, by NAME — the server looks a
+   * term up by name because a school names its own and may rename them,
+   * and an id is refused.
+   *
+   * Empty means no term, and that is not nothing: a mark filed against no
+   * term appears on the full-year result card and on no term card, ever.
+   * The web portal sends this and the app did not, so every mark a teacher
+   * entered from a phone was invisible to the term pickers on both cards.
+   */
+  const [term, setTerm] = useState("");
+  const [terms, setTerms] = useState<string[]>([]);
   const [total, setTotal] = useState("20");
   const [marks, setMarks] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
@@ -52,6 +64,36 @@ export default function GradeEntry() {
     load();
   }, []);
 
+  /**
+   * The school's own term names, in its own order. A school that has not
+   * set any gets no picker and still records marks, exactly as the web
+   * portal behaves — and a failure here is silent for the same reason:
+   * losing the term is better than refusing the marks.
+   */
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .currentSession()
+      .then((r: any) => {
+        const id = r?.current?.id ?? r?.session?.id;
+        return id ? api.sessionTerms(id) : null;
+      })
+      .then((r: any) => {
+        if (cancelled || !r) return;
+        setTerms(
+          (r.terms ?? [])
+            .slice()
+            .sort((a: any, b: any) => (a.sequence ?? 0) - (b.sequence ?? 0))
+            .map((t: any) => t.name)
+            .filter(Boolean)
+        );
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const max = Number(total) || 0;
   const entered = picked?.students?.filter((st) => marks[st.id]?.trim() !== undefined && marks[st.id]?.trim() !== "") ?? [];
   const tooHigh = entered.filter((st) => Number(marks[st.id]) > max);
@@ -66,6 +108,7 @@ export default function GradeEntry() {
         subjectId: picked.subjectId,
         title: title.trim(),
         type,
+        ...(term && { term }),
         total: max,
         results: entered.map((st) => ({ studentId: st.id, obtained: Number(marks[st.id]) })),
       });
@@ -145,6 +188,37 @@ export default function GradeEntry() {
           })}
         </View>
 
+        {terms.length ? (
+          <>
+            <Text style={s.label}>WHICH TERM</Text>
+            <View style={s.types}>
+              {[{ value: "", label: "No term" }, ...terms.map((x) => ({ value: x, label: x }))].map(
+                (x) => {
+                  const on = x.value === term;
+                  return (
+                    <TouchableOpacity
+                      key={x.value || "none"}
+                      onPress={() => setTerm(x.value)}
+                      activeOpacity={0.8}
+                      style={[s.type, on && { backgroundColor: T.forest, borderColor: T.forest }]}
+                    >
+                      <Text style={[s.typeText, on && { color: "#fff" }]}>{x.label}</Text>
+                    </TouchableOpacity>
+                  );
+                }
+              )}
+            </View>
+            {/* Said out loud rather than left to be discovered on a result
+                card months later, when the mark is hard to find again. */}
+            {!term ? (
+              <Text style={s.termNote}>
+                These marks will count towards the year, but will not appear on any
+                term&apos;s result card.
+              </Text>
+            ) : null}
+          </>
+        ) : null}
+
         <Text style={s.label}>OUT OF</Text>
         <TextInput
           style={[s.input, { width: 110 }]}
@@ -210,6 +284,7 @@ export default function GradeEntry() {
 }
 
 const s = StyleSheet.create({
+  termNote: { fontSize: 12, color: T.muted, marginTop: 8, lineHeight: 17 },
   chip: {
     borderWidth: 1,
     borderColor: T.border,

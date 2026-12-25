@@ -335,6 +335,18 @@ export const api = {
     call("GET", "/assessments/gradebook" + query(params)),
   submitGrades: (payload: unknown) => call("POST", "/assessments/bulk", payload),
 
+  /**
+   * The school's current year, and the exam terms inside it.
+   *
+   * Two calls because the terms hang off a session id. Reading the session
+   * is open to anyone signed into the school; reading its terms is allowed
+   * to teachers, which is what grade entry needs — a school names its own
+   * terms, so they cannot be written down here.
+   */
+  currentSession: () => call("GET", "/institutes/me/session"),
+  sessionTerms: (sessionId: string) =>
+    call("GET", `/institutes/me/sessions/${sessionId}/terms`),
+
   // ── the screens the web portal has and this app was missing ──────
   attendanceSummary: (params?: Record<string, unknown>) =>
     call("GET", "/attendance/summary" + query(params)),
