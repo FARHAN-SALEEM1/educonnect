@@ -37,23 +37,30 @@ import { sendSms, segmentsFor, smsEnabled } from "./sms/index.js";
 /** Reported when nothing was sent, matching the mailer's shape. */
 export const notSent = (reason) => ({ delivered: false, reason, segments: 0 });
 
-/** Turns a delivery reason into something a school can read. */
+/**
+ * Turns a delivery reason into something a school can read.
+ *
+ * Phrased to sit inside a sentence rather than to open one, because that is
+ * where it is used: "None were texted — no mobile number on file." Lower-casing
+ * a finished sentence at the call site would turn SMS into sms, so the
+ * fragments are written that way here instead.
+ */
 export const undeliveredReason = (reason) => {
   switch (reason) {
     case "sms-not-configured":
-      return "No SMS gateway is configured";
+      return "no SMS gateway is configured";
     case "no-phone":
-      return "No mobile number on file";
+      return "no mobile number on file";
     case "invalid-phone":
-      return "The mobile number on file is not a valid 03xxxxxxxxx number";
+      return "the mobile number on file is not a valid 03xxxxxxxxx number";
     case "empty-message":
-      return "The message was empty";
+      return "the message was empty";
     case "too-long":
-      return `The message was longer than ${env.sms.maxSegments} segments and was not sent`;
+      return `the message ran past ${env.sms.maxSegments} segments, so it was not sent`;
     case "provider-error":
-      return "The SMS gateway failed unexpectedly";
+      return "the SMS gateway failed unexpectedly";
     default:
-      return reason || "Unknown";
+      return reason || "an unknown reason";
   }
 };
 

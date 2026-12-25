@@ -6003,10 +6003,16 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
     });
 
     /**
-     * Reminders go to guardians of students with unpaid invoices, through the
-     * existing message + email service. Without SMTP the email falls back to
-     * the server console, but the in-app message is still created — so the
-     * action never silently does nothing.
+     * Reminders go to guardians of students with unpaid invoices: an in-app
+     * message, an email, and a text. Without SMTP the email falls back to the
+     * server console and without an SMS gateway nothing is texted, but the
+     * in-app message is still created — so the action never silently does
+     * nothing.
+     *
+     * The text outcome is reported rather than assumed. "Reminder sent to 12
+     * guardians" reads the same whether twelve phones buzzed or the gateway
+     * is out of credit, so the server sends back what actually happened and
+     * this repeats it verbatim.
      */
     const remind=()=>run("remind",async()=>{
       if(!window.confirm("Send a fee reminder to every guardian with an unpaid invoice?\n\nEach guardian gets one message listing all their children's outstanding fees."))
@@ -6014,7 +6020,8 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
       const r=await api.fees.remind();
       if(!r.sent) return "No unpaid invoices — nobody needed reminding.";
       return `Reminder sent to ${count(r.sent,"guardian")} covering ${count(r.invoices,"invoice")}` +
-        (r.skipped?.length ? ` · ${count(r.skipped.length,"student")} skipped (no guardian linked)` : "") + ".";
+        (r.skipped?.length ? ` · ${count(r.skipped.length,"student")} skipped (no guardian linked)` : "") + "." +
+        (r.smsNote ? ` ${r.smsNote}` : "");
     });
 
     const exportCsv=()=>{

@@ -12,7 +12,8 @@ export const NOTIFICATION_PREFS = [
   {
     key: "feeReminders",
     label: "Fee reminders to parents",
-    description: "Sends guardians a reminder listing their unpaid invoices.",
+    description:
+      "Sends guardians a reminder listing their unpaid invoices \u2014 in the portal, by email, and by SMS where a gateway is configured.",
     default: true,
     // What actually checks this, so the UI can say so plainly.
     controls: "POST /api/fees/remind",
@@ -20,7 +21,8 @@ export const NOTIFICATION_PREFS = [
   {
     key: "attendanceAlerts",
     label: "Attendance alerts",
-    description: "Messages a guardian when their child is marked absent.",
+    description:
+      "Tells a guardian the same day their child is marked absent \u2014 in the portal, by email, and by SMS where a gateway is configured.",
     default: true,
     controls: "Marking a student absent",
   },

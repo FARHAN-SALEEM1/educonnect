@@ -333,4 +333,33 @@ describe("what the school reads afterwards", () => {
       if (line) expect(line.amount).not.toBe(9000);
     }
   });
+
+  /**
+   * Reminders also go by SMS now, and what the school is told about that has
+   * to be true.
+   *
+   * With no gateway configured — how the suite runs, and how every fresh
+   * install runs — "Reminder sent to 4 guardians" must not be allowed to
+   * stand on its own, because a school reading it concludes four guardians
+   * were reached. The same sentence would appear with a gateway out of
+   * credit, so the counts travel with it.
+   */
+  it("says plainly when nothing was texted", async () => {
+    if (skip()) return;
+    await challan(7000);
+
+    const res = await as(admin).post("/api/fees/remind").send({});
+    expect(res.status).toBe(200);
+    expect(res.body.data.sent).toBeGreaterThan(0);
+
+    // The guardian has a valid 03 number, so the gateway is the only thing
+    // missing — and it must be named as the thing that is missing.
+    expect(res.body.data.texted).toBe(0);
+    expect(res.body.data.smsNote).toContain("None were texted");
+    expect(res.body.data.smsNote).toContain("no SMS gateway is configured");
+
+    // And it reaches the sentence the admin actually reads, not just the
+    // payload underneath it.
+    expect(res.body.message).toContain("None were texted");
+  });
 });

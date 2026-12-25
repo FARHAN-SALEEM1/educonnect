@@ -7,7 +7,7 @@ import { periodLabel } from "../utils/academics.js";
 import { netAmount, balanceOf } from "../utils/fees.js";
 import { studentScopeWhere } from "../utils/access.js";
 import { sendFeeReminder } from "../services/email.service.js";
-import { sendFeeReminderSms } from "../services/sms.service.js";
+import { sendFeeReminderSms, undeliveredReason } from "../services/sms.service.js";
 import { notificationEnabled } from "../utils/notifications.js";
 import { DEFAULT_TIMEZONE, dateOnly, todayIn } from "../utils/dates.js";
 import { count } from "../utils/plural.js";
@@ -486,7 +486,7 @@ export const sendFeeReminders = asyncHandler(async (req, res) => {
   });
 
   if (!invoices.length) {
-    return ok(res, { sent: 0, skipped: [], recipients: [] }, "Nothing to remind about — no unpaid invoices.");
+    return ok(res, { sent: 0, texted: 0, skipped: [], recipients: [] }, "Nothing to remind about — no unpaid invoices.");
   }
 
   // One message per guardian, not per invoice, so a parent with three
@@ -583,11 +583,47 @@ export const sendFeeReminders = asyncHandler(async (req, res) => {
     meta: { reminders: recipients.length, invoices: invoices.length, skipped: skipped.length },
   });
 
+  /**
+   * What went out by text, said plainly.
+   *
+   * "Reminder sent to 12 guardians" is a claim, and with SMS in the mix it is
+   * one a school can no longer check: a gateway out of credit, a wrong key,
+   * and guardians with no mobile number on file all produce that exact
+   * sentence and nothing on anybody's phone. The counts are already in
+   * `recipients`, so there is no excuse for not reporting them.
+   *
+   * Only the commonest reason is named. What a school has to decide is
+   * whether to go and fix its gateway or to go and collect phone numbers,
+   * and the most frequent reason is what settles that.
+   */
+  const texted = recipients.filter((r) => r.texted).length;
+  let smsNote = "";
+
+  if (texted === recipients.length) {
+    smsNote = ` All ${texted} were also texted.`;
+  } else {
+    const tally = new Map();
+    for (const r of recipients) {
+      if (!r.texted) tally.set(r.textReason, (tally.get(r.textReason) ?? 0) + 1);
+    }
+    const [reason] = [...tally.entries()].sort((a, b) => b[1] - a[1])[0];
+    const why = undeliveredReason(reason);
+
+    smsNote =
+      texted === 0
+        ? ` None were texted — ${why}.`
+        : ` ${texted} of ${recipients.length} were also texted; for the rest, ${why}.`;
+  }
+
   return ok(
     res,
-    { sent: recipients.length, invoices: invoices.length, recipients, skipped },
+    // `smsNote` travels as data because the web portal builds its own
+    // sentence from these counts, and a second copy of this wording there
+    // would be a second thing to keep true.
+    { sent: recipients.length, invoices: invoices.length, texted, smsNote: smsNote.trim(), recipients, skipped },
     `Reminder sent to ${count(recipients.length,"guardian")} covering ${count(invoices.length,"unpaid invoice")}` +
-      (skipped.length ? `. ${count(skipped.length,"student")} skipped — no guardian linked.` : ".")
+      (skipped.length ? `. ${count(skipped.length,"student")} skipped — no guardian linked.` : ".") +
+      smsNote
   );
 });
 
