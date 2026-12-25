@@ -29,7 +29,7 @@ import { notificationEnabled } from "../utils/notifications.js";
  * problem than a register that would not save.
  */
 export async function alertGuardiansOfAbsence({ instituteId, studentIds, date, actorId }) {
-  const quiet = { notified: 0, recipients: [], skipped: [], reason: null };
+  const quiet = { notified: 0, unreached: 0, recipients: [], skipped: [], reason: null };
   if (!instituteId || !studentIds?.length) return quiet;
 
   const institute = await prisma.institute.findUnique({
@@ -170,7 +170,29 @@ export async function alertGuardiansOfAbsence({ instituteId, studentIds, date, a
     });
   }
 
-  return { notified: recipients.length, recipients, skipped, reason: null };
+  /**
+   * `notified` counts guardians something actually reached, not guardians we
+   * walked past.
+   *
+   * It used to be `recipients.length`, which meant a school with no mail
+   * server, no SMS gateway and guardians without portal accounts was still
+   * told "3 guardians told about 3 absences" while three children sat
+   * unaccounted for and nobody had heard anything. That is the exact failure
+   * utils/notifications.js was written to end, and the register is the worst
+   * screen in the product to be wrong on.
+   *
+   * Any one channel counts: an in-app message a guardian will see when they
+   * next open the portal is a real delivery, just a slower one than a text.
+   */
+  const reached = recipients.filter((r) => r.messaged || r.emailed || r.texted);
+
+  return {
+    notified: reached.length,
+    unreached: recipients.length - reached.length,
+    recipients,
+    skipped,
+    reason: null,
+  };
 }
 
 /**

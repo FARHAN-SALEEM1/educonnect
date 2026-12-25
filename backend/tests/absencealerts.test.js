@@ -120,6 +120,50 @@ const inbox = async () => {
 };
 
 describe("marking a register", () => {
+  /**
+   * The claim this spec used to let through.
+   *
+   * `guardiansNotified` was `recipients.length` — every guardian the loop
+   * walked past, whether or not anything reached them. A guardian with no
+   * portal account, in an install with no mail server and no SMS gateway,
+   * counted as told. The teacher read "1 guardian told about 1 absence",
+   * the child was unaccounted for, and nobody had heard a thing.
+   *
+   * This spec runs in exactly that install: no SMTP is configured and no
+   * SMS gateway is, which is also how a school runs on day one.
+   */
+  it("does not claim a guardian was told when nothing could reach them", async () => {
+    if (skip()) return;
+
+    const unreachable = (await as(admin).post("/api/students").send({
+      name: "Absence Unreachable", grade: "Grade 4", section: "C",
+      rollNo: `AB-4-${stamp}`,
+    })).body.data?.id;
+    expect(unreachable).toBeTruthy();
+
+    // No portal account, so the in-app message — the one channel that works
+    // without any outside service — is not available either.
+    await as(admin).post("/api/parents").send({
+      name: "Absence Unreachable Parent",
+      email: `absence.unreachable.${stamp}@test.edu`,
+      phone: "03005555555", relation: "Mother", createLogin: false,
+      studentIds: [unreachable],
+    });
+
+    const res = await register(nextDay(), [{ studentId: unreachable, status: "ABSENT" }]);
+    expect(res.status).toBe(201);
+
+    // The absence was recorded and announced — the guardian exists and is
+    // linked, so this is not the "no guardian" case.
+    expect(res.body.data.absencesAnnounced).toBe(1);
+    expect(res.body.data.guardiansMissing).toEqual([]);
+
+    // And nothing reached them, so nothing says it did.
+    expect(res.body.data.guardiansNotified).toBe(0);
+    expect(res.body.data.guardiansUnreached).toBe(1);
+    expect(res.body.message).toContain("no guardian could be reached");
+  });
+
   it("tells the guardian of a student who is newly absent", async () => {
     if (skip()) return;
     const before = (await inbox()).length;

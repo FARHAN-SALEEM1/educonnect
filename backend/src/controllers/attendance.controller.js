@@ -172,9 +172,15 @@ export const markOne = asyncHandler(async (req, res) => {
 
   return created(
     res,
-    { ...record, guardiansNotified: alerts.notified },
+    { ...record, guardiansNotified: alerts.notified, guardiansUnreached: alerts.unreached },
     `${record.student.name} marked ${status.toLowerCase()}` +
-      (alerts.notified ? ". Guardian notified." : "")
+      (alerts.notified
+        ? ". Guardian notified."
+        : // Said out loud, because a teacher who marks one child absent and
+          // reads nothing assumes the guardian was told. See absence.service.js.
+          alerts.unreached
+          ? ". The guardian could not be reached."
+          : "")
   );
 });
 
@@ -262,7 +268,7 @@ export const markBulk = asyncHandler(async (req, res) => {
     studentIds: fresh,
     date: day,
     actorId: req.user.id,
-  }).catch(() => ({ notified: 0, recipients: [], skipped: [], reason: "alert-failed" }));
+  }).catch(() => ({ notified: 0, unreached: 0, recipients: [], skipped: [], reason: "alert-failed" }));
 
   const counts = accepted.reduce((acc, r) => {
     acc[r.status] = (acc[r.status] || 0) + 1;
@@ -278,16 +284,23 @@ export const markBulk = asyncHandler(async (req, res) => {
       counts,
       absencesAnnounced: fresh.length,
       guardiansNotified: alerts.notified,
+      guardiansUnreached: alerts.unreached,
       guardiansMissing: alerts.skipped,
     },
     `Attendance saved for ${count(accepted.length,"student")}` +
       (alerts.notified
-        ? `. ${count(alerts.notified,"guardian")} told about ${count(fresh.length,"absence")}.`
-        : alerts.reason === "attendance-alerts-off" && fresh.length
-          ? `. ${count(fresh.length,"absence")} not announced — attendance alerts are off.`
-          : alerts.skipped?.length
-            ? `. ${count(alerts.skipped.length,"absent student")} ${hasHave(alerts.skipped.length)} no guardian linked.`
-            : "")
+        ? `. ${count(alerts.notified,"guardian")} told about ${count(fresh.length,"absence")}` +
+          // Named rather than rounded away: "3 guardians told" with two of
+          // them unreachable is the kind of half-truth a school only finds
+          // out about from a parent.
+          (alerts.unreached ? `, ${alerts.unreached} could not be reached.` : ".")
+        : alerts.unreached
+          ? `. ${count(fresh.length,"absence")} recorded, but no guardian could be reached.`
+          : alerts.reason === "attendance-alerts-off" && fresh.length
+            ? `. ${count(fresh.length,"absence")} not announced — attendance alerts are off.`
+            : alerts.skipped?.length
+              ? `. ${count(alerts.skipped.length,"absent student")} ${hasHave(alerts.skipped.length)} no guardian linked.`
+              : "")
   );
 });
 

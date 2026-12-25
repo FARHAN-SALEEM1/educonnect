@@ -71,16 +71,44 @@ export default function Attendance() {
     setSaving(true);
     setNote(null);
     try {
-      await api.markAttendance(
+      const result = await api.markAttendance(
         today(),
         rows
           .filter((r) => r.status)
           .map((r) => ({ studentId: r.id, status: r.status }))
       );
+
+      /**
+       * What reached the guardians, said rather than assumed.
+       *
+       * "Register submitted." was the whole of it, so marking three children
+       * absent and reaching nobody looked exactly like marking three children
+       * absent and reaching everybody. A teacher standing in front of the
+       * class is the one person who can still do something about it — ring
+       * the house at break — and only if they are told.
+       *
+       * Composed here rather than taken from the server's own sentence: this
+       * screen speaks in its own voice ("Register submitted.", not
+       * "Attendance saved for 30 students"), and the counts travel in the
+       * payload precisely so a client can phrase them itself.
+       */
+      const told: number = result?.guardiansNotified ?? 0;
+      const unreached: number = result?.guardiansUnreached ?? 0;
+      const guardians = (n: number) => `${n} guardian${n === 1 ? "" : "s"}`;
+
+      const guardianNote =
+        told && unreached
+          ? ` ${guardians(told)} told, ${unreached} could not be reached.`
+          : told
+            ? ` ${guardians(told)} told about today's absences.`
+            : unreached
+              ? " No guardian could be reached about today's absences."
+              : "";
+
       setNote(
-        alreadyMarked
+        (alreadyMarked
           ? "Register updated. The earlier marks for today were replaced."
-          : "Register submitted."
+          : "Register submitted.") + guardianNote
       );
       setAlreadyMarked(true);
       await loadRegister();

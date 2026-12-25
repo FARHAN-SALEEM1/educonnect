@@ -8317,7 +8317,15 @@ const TeacherPortal=({user,db,onLogout,onReload,onUser})=>{
           date,
           Object.entries(marks).map(([studentId,status])=>({studentId,status}))
         );
-        setSaved(`Saved for ${count(res.marked,"student")}.`);
+        /**
+         * The server's own sentence, because it is the only one that knows
+         * whether the guardians were actually reached. "Saved for 30
+         * students." was all a teacher saw, so marking three children absent
+         * and reaching nobody looked exactly like marking three children
+         * absent and reaching everybody. The admin register has read
+         * `__message` all along; this is the screen that takes the register.
+         */
+        setSaved(res.__message ?? `Saved for ${count(res.marked,"student")}.`);
         onReload?.();
       }catch(e){
         setErr(e.errors?.[0]?.message||e.message||"Could not save attendance.");
