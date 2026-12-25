@@ -1,8 +1,44 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
-export default defineConfig({
-  plugins: [react()],
+export default defineConfig(({ mode }) => ({
+  plugins: mode === "test" ? [] : [react()],
+
+  /**
+   * Tests.
+   *
+   * There was no runner here for a long time and that was defensible: the
+   * portal was checked by hand and by the three `check:*` scripts. It stopped
+   * being defensible when `src/sentry.js` started making a promise — that a
+   * guardian's name, a phone number and anything typed into a form never
+   * leave the browser. That promise was verified by driving the real app
+   * once, and a thing verified once by hand is a thing that breaks quietly
+   * the next time somebody edits the file.
+   *
+   * In `tests/`, like the backend's, rather than beside the source: the
+   * `check:*` scripts walk `src/` and have opinions about what they find
+   * there.
+   *
+   * Two things are deliberately absent, and both have to come back together
+   * on the day the first component test is written:
+   *
+   *   - **No DOM.** Nothing under test needs one — the Sentry module is
+   *     plain logic — and a jsdom nobody uses is a dependency nobody audits.
+   *     A component test needs `environment: "jsdom"` and the package.
+   *
+   *   - **No React plugin under test** (see `plugins` above). Vitest 4 runs
+   *     its own newer Vite, which warns three times at startup about the
+   *     options `@vitejs/plugin-react@4` sets, and a test run that cries
+   *     wolf every time teaches everyone to ignore its output. Nothing
+   *     under test is JSX, so the plugin is simply not loaded for `test`.
+   *     **A component test will not compile until it is**: make `plugins`
+   *     unconditional again, and live with the warnings or upgrade the
+   *     plugin. `dev` and `build` are untouched either way — the build is
+   *     what proves the JSX still compiles.
+   */
+  test: {
+    include: ["tests/**/*.test.js"],
+  },
   server: {
     port: 5173,
 
@@ -64,4 +100,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));

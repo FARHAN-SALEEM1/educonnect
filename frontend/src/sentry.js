@@ -70,14 +70,15 @@ if (dsn) {
     environment: import.meta.env.MODE,
 
     /**
- * Kept for older SDK behaviour, but it is not what does the work.
- *
- * In 11.29.0 `sendDefaultPii` does not feed the data-collection policy at
- * all — `resolveDataCollectionOptions` reads only `dataCollection`, and its
- * own defaults are userInfo, cookies, headers, bodies and query params all
- * ON. Setting this false and assuming the rest followed is the mistake this
- * comment exists to prevent.
- */
+     * Kept for older SDK behaviour, but it is not what does the work.
+     *
+     * In 11.29.0 `sendDefaultPii` does not feed the data-collection policy
+     * at all — `resolveDataCollectionOptions` reads only `dataCollection`,
+     * and its own defaults are userInfo, cookies, headers, bodies and query
+     * params all ON. Setting this false and assuming the rest followed is
+     * the mistake this comment exists to prevent, and `tests/sentry.test.js`
+     * is what now stops it being made again.
+     */
     sendDefaultPii: false,
 
     /**

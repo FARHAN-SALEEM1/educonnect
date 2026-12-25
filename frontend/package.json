@@ -11,7 +11,9 @@
     "check:csv": "node scripts/check-csv.mjs",
     "check:urdu": "node scripts/check-urdu.mjs",
     "check:ui": "node scripts/check-ui.mjs",
-    "check": "npm run check:csv && npm run check:urdu && npm run check:ui"
+    "check": "npm run check:csv && npm run check:urdu && npm run check:ui",
+    "test": "vitest run",
+    "test:watch": "vitest"
   },
   "dependencies": {
     "@sentry/react": "^11.29.0",
@@ -20,6 +22,7 @@
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.3.4",
-    "vite": "^5.4.11"
+    "vite": "^5.4.11",
+    "vitest": "^4.1.12"
   }
 }
