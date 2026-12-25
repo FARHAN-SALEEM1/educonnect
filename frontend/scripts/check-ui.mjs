@@ -16,6 +16,9 @@ import { dirname, join } from "node:path";
 const here = dirname(fileURLToPath(import.meta.url));
 const src = readFileSync(join(here, "..", "src", "App.jsx"), "utf8");
 
+/** The adapter, because the date helpers moved there. See the due-date check. */
+const adapter = readFileSync(join(here, "..", "src", "adapters", "legacy.js"), "utf8");
+
 let pass = 0,
   fail = 0;
 const ok = (label, good, detail) => {
@@ -213,10 +216,26 @@ console.log("\n=== a date is the day it says ===");
  * showed "9", and a Thursday register showed a guardian "Wed". `paidAt` is a
  * real moment rather than a day, so it keeps its local formatting.
  */
+/**
+ * Checked in two halves, because the arithmetic moved.
+ *
+ * This used to look for `new Date(f.dueDate).getUTCDate()` written inline in
+ * the table. That expression became `shortDay` in the adapter, which is where
+ * it belongs — and this check went on failing for a year over a bug that had
+ * been fixed, pointing at a line that no longer exists. A check that cries
+ * wolf is a check everybody learns to scroll past, so it now asserts the two
+ * things that actually have to be true: the table goes through the helper,
+ * and the helper reads UTC.
+ */
 ok(
-  "the fee table reads a due date in UTC",
-  src.includes("new Date(f.dueDate).getUTCDate()"),
-  "getDate() on a stored date names the previous day west of UTC"
+  "the fee table reads its due date through the helper",
+  src.includes("shortDay(f.dueDate)"),
+  "      a date read on the browser's own clock names the previous day west of UTC"
+);
+ok(
+  "and that helper reads the date in UTC",
+  /shortDay = [\s\S]{0,240}getUTCDate\(\)/.test(adapter),
+  "      shortDay in adapters/legacy.js must use getUTCMonth()/getUTCDate()"
 );
 
 console.log(String.fromCharCode(10) + "=== decoration does not take clicks ===");

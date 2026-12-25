@@ -38,14 +38,23 @@ const ok = (label, good, detail) => {
 /**
  * The parent portal's slice of the file.
  *
- * `useLang()` is called once, by the parent portal and nowhere else, which
- * makes it the marker for where its region begins. It runs to the end of the
- * component, and the next top-level `const` at zero indentation is the next
- * component along.
+ * Anchored on the component, which is the thing being checked. It runs to
+ * the end of that component, and the next top-level `const` at zero
+ * indentation is the next component along.
+ *
+ * It used to be anchored on `useLang();`, on the reasoning that the parent
+ * portal was its only caller. `MessageThread` became a second one — rightly:
+ * it is shared by all three portals and has to repaint when the guardian
+ * changes language, or an Urdu thread stamps its turns "18h ago". That
+ * component sits at the top of the file, so `indexOf` started returning it
+ * instead, and this check spent its time reading a 1,426-character slice of
+ * the wrong component. Five of its assertions failed for that reason alone,
+ * and the sixth — "no untranslated prose" — passed because there was almost
+ * nothing there to read, which is the worse half of the failure.
  */
-const start = src.indexOf("  useLang();");
+const start = src.indexOf("const ParentPortal=");
 if (start === -1) {
-  console.log("  ✗ could not find the parent portal (useLang() is gone?)");
+  console.log("  ✗ could not find the parent portal (has ParentPortal been renamed?)");
   process.exit(1);
 }
 const after = src.slice(start);
@@ -147,8 +156,36 @@ const lineOf = (i) => src.slice(0, i).split("\n").length - 1;
  * `ChildSwitcher` is exactly that. What matters is who renders it, so each
  * translating component is traced back to its declaration and forward to every
  * place it is used — and every one of those has to be inside the region.
+ *
+ * Except where the translator is handed in. `EditProfileCard` and
+ * `ChangePasswordCard` are shared by all three portals and take `t` as a prop;
+ * the teacher portal renders them with `t={asIs}`, which returns its argument
+ * and so renders English. Those render sites are safe, and flagging them
+ * taught nobody anything — ten identical lines of it, because the component
+ * was reported once per `t()` inside it.
+ *
+ * A component that imports the module-level `t` instead has no such escape:
+ * that `t` reads one global language, so wherever the component is rendered
+ * it follows whatever the browser last set. That is the case worth catching,
+ * and it is the only one left below.
  */
-const strays = [];
+
+/** The whole of a JSX tag that starts on this line, props and all. */
+const tagAt = (lineIndex, owner) => {
+  let text = "";
+  for (let i = lineIndex; i < Math.min(lineIndex + 12, lines.length); i++) {
+    text += lines[i];
+    if (i > lineIndex || lines[i].indexOf("<" + owner) !== -1) {
+      if (/\/>|>\s*$/.test(lines[i])) break;
+    }
+  }
+  return text;
+};
+
+/** Is the translator handed in as the identity function here? */
+const handedEnglish = (lineIndex, owner) => /\bt=\{asIs\}/.test(tagAt(lineIndex, owner));
+
+const strays = new Set();
 for (const m of outside.matchAll(/[^A-Za-z.]t[nc]?\(\s*["'`]/g)) {
   let owner = null;
   for (let i = lineOf(m.index); i >= 0; i--) {
@@ -159,23 +196,40 @@ for (const m of outside.matchAll(/[^A-Za-z.]t[nc]?\(\s*["'`]/g)) {
     }
   }
   if (!owner) {
-    strays.push(`a t() at line ${lineOf(m.index) + 1} sits in no component`);
+    strays.add(`a t() at line ${lineOf(m.index) + 1} sits in no component`);
     continue;
   }
   const used = [];
   for (let i = 0; i < lines.length; i++) if (lines[i].includes("<" + owner)) used.push(i);
   const portalStart = lineOf(start);
-  const outsideUse = used.filter((i) => i < portalStart);
-  if (!used.length) strays.push(`${owner} translates but is never rendered`);
+  const outsideUse = used
+    .filter((i) => i < portalStart)
+    .filter((i) => !handedEnglish(i, owner));
+
+  if (!used.length) strays.add(`${owner} translates but is never rendered`);
   else if (outsideUse.length)
-    strays.push(`${owner} translates and is rendered at line ${outsideUse[0] + 1}, outside the portal`);
+    strays.add(
+      `${owner} reads the global language and is rendered at line ${outsideUse[0] + 1}, outside the portal`
+    );
 }
 ok(
   "only the parent portal renders anything that translates",
-  strays.length === 0,
-  strays.map((l) => `      ${l}`).join("\n")
+  strays.size === 0,
+  [...strays].map((l) => `      ${l}`).join("\n")
 );
-ok("useLang() has exactly one caller", src.split("useLang();").length - 1 === 1);
+/**
+ * Two callers, both deliberate: the parent portal, and `MessageThread`,
+ * which is rendered in all three portals and re-formats its timestamps when
+ * the language changes. A third would want explaining — `useLang()` outside
+ * the parent portal is how Urdu reaches a screen that is not meant to have
+ * it — so the number is pinned rather than left open.
+ */
+const langCallers = src.split("useLang();").length - 1;
+ok(
+  "useLang() has its two known callers",
+  langCallers === 2,
+  `      ${langCallers} callers — the parent portal and MessageThread are expected; anything else needs a reason`
+);
 
 console.log(`\n${"=".repeat(50)}\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

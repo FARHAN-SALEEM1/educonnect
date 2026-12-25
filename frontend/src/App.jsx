@@ -314,8 +314,20 @@ const Bdg=({label,color,bg,style={}})=>(
  * a message overrides it with `timeAgo(..., t)`. This one did not, so inside
  * an otherwise Urdu thread each turn was stamped "18h ago" while the list of
  * threads beside it read گھنٹے پہلے — two clocks on one screen.
+ *
+ * `t` is handed in, like `EditProfileCard` and `ChangePasswordCard` below it.
+ * It reached for the module-level `t` instead, and that one reads a single
+ * global language kept in localStorage — so on a school computer where a
+ * guardian had once chosen Urdu, an admin signing in afterwards found "آپ"
+ * and Urdu timestamps in their message threads and no switch to turn them
+ * off. That is the exact hazard `asIs` was introduced for; this component
+ * was simply missed. The parent portal passes the real `t`, the other two
+ * pass `asIs`, and `check:urdu` now fails if a third site forgets to.
+ *
+ * `useLang()` stays: the prop is the same function object before and after a
+ * language change, so nothing but the subscription repaints this.
  */
-const MessageThread=({root,meId})=>{
+const MessageThread=({root,meId,t})=>{
   useLang();
   const turns=root?[root,...(root.replies??[])]:[];
   /**
@@ -7855,7 +7867,7 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
                     <div style={{fontSize:12,color:T.muted}}>{selMsg.from} · {selMsg.fromRole} → {selMsg.to} · {selMsg.time}</div>
                   </div>
                   <div style={{flex:1,padding:"26px",overflowY:"auto"}}>
-                    <MessageThread root={selMsg} meId={user.id}/>
+                    <MessageThread root={selMsg} meId={user.id} t={asIs}/>
                   </div>
                   {replyNote&&<div style={{background:`${T.success}12`,color:T.success,padding:"10px 26px",fontSize:13,fontWeight:600,border:`1px solid ${T.success}30`}}>{replyNote}</div>}
                   <div style={{padding:"16px 26px",borderTop:`1px solid ${T.border}`,display:"flex",gap:10}}>
@@ -8914,7 +8926,7 @@ const TeacherPortal=({user,db,onLogout,onReload,onUser})=>{
                     <div style={{fontSize:12,color:T.muted}}>{selMsg.from} · {selMsg.fromRole} → {selMsg.to} · {selMsg.time}</div>
                   </div>
                   <div style={{flex:1,padding:"26px",overflowY:"auto"}}>
-                    <MessageThread root={selMsg} meId={user.id}/>
+                    <MessageThread root={selMsg} meId={user.id} t={asIs}/>
                   </div>
                   {replySent&&<div style={{background:`${T.success}12`,color:T.success,padding:"10px 26px",fontSize:13,fontWeight:600,border:`1px solid ${T.success}30`}}>{replySent}</div>}
                   <div style={{padding:"16px 26px",borderTop:`1px solid ${T.border}`,display:"flex",gap:10}}>
@@ -9732,7 +9744,7 @@ const ParentPortal=({user,db,onLogout,onReload,onUser})=>{
                     </div>
                   </div>
                   <div style={{flex:1,padding:"26px",overflowY:"auto"}}>
-                    <MessageThread root={selMsg} meId={user.id}/>
+                    <MessageThread root={selMsg} meId={user.id} t={t}/>
                   </div>
                   {sent&&<div style={{background:`${T.success}12`,color:T.success,padding:"10px 26px",fontSize:13,fontWeight:600,border:`1px solid ${T.success}30`}}>✓ Reply sent successfully</div>}
                   <div style={{padding:"16px 26px",borderTop:`1px solid ${T.border}`,display:"flex",gap:10}}>
