@@ -40,6 +40,18 @@
     ],
     "experiments": {
       "typedRoutes": true
+    },
+    "extra": {
+      "eas": {
+        "projectId": "f23e3a47-b6bc-4fe4-bbb5-47f13018e29a"
+      }
+    },
+    "owner": "farhan_saleem01",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/f23e3a47-b6bc-4fe4-bbb5-47f13018e29a"
     }
   }
 }
