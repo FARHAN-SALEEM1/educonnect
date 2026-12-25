@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { env } from "../config/env.js";
 import { ApiError } from "../utils/ApiError.js";
+import { reportFault } from "../config/sentry.js";
 
 export const notFoundHandler = (req, _res, next) => {
   next(ApiError.notFound(`Route not found: ${req.method} ${req.originalUrl}`));
@@ -104,10 +105,21 @@ export const errorHandler = (err, req, res, _next) => {
   const unexpected = !translated;
   const error = translated ?? ApiError.internal(GENERIC_MESSAGE);
 
-  // The detail is never lost — it is written here, in full, with the request
-  // that caused it, whatever the client is eventually told.
+  /**
+   * The detail is never lost — it is written here, in full, with the request
+   * that caused it, whatever the client is eventually told, and reported to
+   * Sentry when a DSN is configured.
+   *
+   * Only faults. A 4xx is the caller describing their own mistake — a wrong
+   * password, a duplicate roll number, a malformed body — and reporting those
+   * would bury the handful of events that mean something under thousands that
+   * do not. A deliberate 5xx counts: `ApiError` is only given one when the
+   * server genuinely cannot serve the request, and "the database is
+   * unreachable" is the first thing anyone would want to be told.
+   */
   if (unexpected || error.statusCode >= 500) {
     console.error(`[error] ${req.method} ${req.originalUrl}`, err);
+    reportFault(err, req);
   }
 
   const hideDetail = env.isProd && error.statusCode >= 500;

@@ -26,6 +26,19 @@ const num = (value, fallback) => {
 if (process.env.NODE_ENV === "production") {
   const weak = [];
 
+  /**
+   * Settings worth telling the operator about but not worth refusing to boot
+   * over.
+   *
+   * Everything in `weak` is fatal, and rightly so: each entry there means the
+   * system would run insecurely or lose money and data silently. This list is
+   * for the other kind — a gap that makes the system harder to operate rather
+   * than unsafe to run. A school whose API will not start because a
+   * third-party dashboard is unconfigured is a worse outcome than one running
+   * without the dashboard.
+   */
+  const advisories = [];
+
   for (const key of ["JWT_ACCESS_SECRET", "JWT_REFRESH_SECRET"]) {
     const value = process.env[key] || "";
     if (value.startsWith("change_me") || value.length < 32) weak.push(key);
@@ -105,6 +118,17 @@ if (process.env.NODE_ENV === "production") {
   }
 
   /**
+   * Without a DSN, a server fault is written to the console and nowhere
+   * else. On a managed host that console is a rolling buffer nobody is
+   * watching, so the first anyone hears of a broken endpoint is a phone
+   * call from a school — by which time the stack trace has scrolled away
+   * and the only person who can say what happened is a teacher.
+   */
+  if (!process.env.SENTRY_DSN) {
+    advisories.push("SENTRY_DSN is not set — a server fault goes to the console and nowhere else");
+  }
+
+  /**
    * A gateway without its webhook secret is worse than no gateway: checkout
    * would work, money would move, and every confirmation would be rejected as
    * unverifiable — so schools would pay and not be granted access.
@@ -144,6 +168,14 @@ if (process.env.NODE_ENV === "production") {
    */
   if (process.env.SAFEPAY_CAPTURE_WEBHOOKS) {
     weak.push("SAFEPAY_CAPTURE_WEBHOOKS is set — raw webhook capture is a sandbox diagnostic and must be unset in production");
+  }
+
+  if (advisories.length) {
+    console.warn(
+      `\n[config] Starting in production without:\n` +
+        advisories.map((a) => `  - ${a}`).join("\n") +
+        `\n`
+    );
   }
 
   if (weak.length) {
@@ -285,5 +317,25 @@ export const env = {
     name: "educonnect_rt",
     crossSite: process.env.COOKIE_CROSS_SITE === "true",
     domain: process.env.COOKIE_DOMAIN || undefined,
+  },
+
+  /**
+   * Error reporting. Optional everywhere — see `config/sentry.js` for what
+   * is and is not sent.
+   *
+   * The sample rate is a fraction, not a percentage, and defaults to 0:
+   * tracing is billed per transaction and nothing in this project reads
+   * it. Clamped rather than trusted, because a stray "50" meaning "50%"
+   * would otherwise ask the SDK to sample every request fifty times over.
+   */
+  sentry: {
+    dsn: process.env.SENTRY_DSN || "",
+    environment:
+      process.env.SENTRY_ENVIRONMENT || process.env.NODE_ENV || "development",
+    release: process.env.SENTRY_RELEASE || "",
+    tracesSampleRate: Math.min(
+      Math.max(Number(process.env.SENTRY_TRACES_SAMPLE_RATE) || 0, 0),
+      1
+    ),
   },
 };
