@@ -3,6 +3,7 @@ import { ApiError } from "../utils/ApiError.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { created, ok, paginate, pageMeta } from "../utils/response.js";
 import { count } from "../utils/plural.js";
+import { audit } from "../utils/audit.js";
 
 const MESSAGE_INCLUDE = {
   sender: { select: { id: true, name: true, role: true, avatarUrl: true } },
@@ -339,12 +340,40 @@ export const markAllRead = asyncHandler(async (req, res) => {
   return ok(res, { updated: result.count }, `${count(result.count,"message")} marked as read`);
 });
 
-/** DELETE /api/messages/:id — only the sender may delete. */
+/**
+ * DELETE /api/messages/:id — only the sender may delete.
+ *
+ * Read before the delete so there is something to record. Sending and
+ * replying are not audited: the Message row is already the record of those,
+ * carrying sender, recipient, body and time. Marking read is not audited
+ * either — it happens on every open and would bury the entries that matter.
+ * A delete is the one that leaves nothing behind, and "the teacher says they
+ * messaged me about this" is a question a school does get asked.
+ *
+ * Recipient and time, not the subject or the body. The sender is removing
+ * their own correspondence; an admin needs to be able to establish that a
+ * message existed and to whom it went, not to read what a teacher wrote and
+ * then withdrew.
+ */
 export const deleteMessage = asyncHandler(async (req, res) => {
-  const result = await prisma.message.deleteMany({
+  const existing = await prisma.message.findFirst({
     where: { id: req.params.id, senderId: req.user.id },
+    select: { id: true, recipientId: true, createdAt: true },
+  });
+  if (!existing) throw ApiError.notFound("Message not found, or you did not send it");
+
+  const result = await prisma.message.deleteMany({
+    where: { id: existing.id, senderId: req.user.id },
   });
 
   if (!result.count) throw ApiError.notFound("Message not found, or you did not send it");
+
+  audit(req, {
+    action: "message.delete",
+    entity: "Message",
+    entityId: existing.id,
+    meta: { recipientId: existing.recipientId, sentAt: existing.createdAt.toISOString() },
+  });
+
   return ok(res, null, "Message deleted");
 });

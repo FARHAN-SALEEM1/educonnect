@@ -227,6 +227,23 @@ export const updateAssessment = asyncHandler(async (req, res) => {
 
   await recalcEnrollment(existing.enrollmentId);
 
+  // A changed mark is the thing a school is most often challenged about, and
+  // the row keeps no history of its own — the update overwrites the figure and
+  // the enrollment average is recomputed from the new one. Without this entry
+  // there is nothing left to say the mark was ever different, or who changed
+  // it.
+  audit(req, {
+    action: "assessment.update",
+    entity: "Assessment",
+    entityId: assessment.id,
+    meta: {
+      enrollmentId: existing.enrollmentId,
+      title: assessment.title,
+      from: { obtained: existing.obtained, total: existing.total },
+      to: { obtained: assessment.obtained, total: assessment.total },
+    },
+  });
+
   return ok(res, assessment, "Assessment updated");
 });
 
@@ -239,6 +256,21 @@ export const deleteAssessment = asyncHandler(async (req, res) => {
 
   await prisma.assessment.delete({ where: { id: existing.id } });
   await recalcEnrollment(existing.enrollmentId);
+
+  // Deleting a mark moves the student's average, so a guardian can notice the
+  // change without ever being told a mark was removed. This is the record of
+  // what went and who took it.
+  audit(req, {
+    action: "assessment.delete",
+    entity: "Assessment",
+    entityId: existing.id,
+    meta: {
+      enrollmentId: existing.enrollmentId,
+      title: existing.title,
+      obtained: existing.obtained,
+      total: existing.total,
+    },
+  });
 
   return ok(res, null, "Assessment deleted");
 });

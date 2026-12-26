@@ -170,6 +170,13 @@ export const markOne = asyncHandler(async (req, res) => {
     actorId: req.user.id,
   });
 
+  audit(req, {
+    action: "attendance.mark",
+    entity: "Attendance",
+    entityId: record.id,
+    meta: { studentId, date: day.toISOString().slice(0, 10), status, guardianNotified: alerts.notified > 0 },
+  });
+
   return created(
     res,
     { ...record, guardiansNotified: alerts.notified, guardiansUnreached: alerts.unreached },
@@ -316,6 +323,23 @@ export const updateAttendance = asyncHandler(async (req, res) => {
     data: { status: req.body.status, remarks: req.body.remarks ?? null, markedById: req.user.id },
   });
 
+  // `markedById` on the row only ever names whoever touched it last, so once
+  // this write lands the earlier mark is gone from the record itself. The
+  // question a school gets asked is "it said present yesterday" — which needs
+  // the value before as well as after.
+  audit(req, {
+    action: "attendance.update",
+    entity: "Attendance",
+    entityId: record.id,
+    meta: {
+      studentId: existing.studentId,
+      date: existing.date.toISOString().slice(0, 10),
+      from: existing.status,
+      to: record.status,
+      remarksChanged: (existing.remarks ?? null) !== (record.remarks ?? null),
+    },
+  });
+
   return ok(res, record, "Attendance updated");
 });
 
@@ -327,6 +351,24 @@ export const deleteAttendance = asyncHandler(async (req, res) => {
   if (!existing) throw ApiError.notFound("Attendance record not found");
 
   await prisma.attendance.delete({ where: { id: existing.id } });
+
+  // The row is gone, so this entry is the only remaining evidence the day was
+  // ever marked. `remarksChanged` rather than the remark itself: a teacher's
+  // note about a child is free text, AuditLog has no relation to Student, and
+  // purging a student does not reach it — copying the text here would outlive
+  // the erase it is supposed to respect.
+  audit(req, {
+    action: "attendance.delete",
+    entity: "Attendance",
+    entityId: existing.id,
+    meta: {
+      studentId: existing.studentId,
+      date: existing.date.toISOString().slice(0, 10),
+      status: existing.status,
+      hadRemarks: Boolean(existing.remarks),
+    },
+  });
+
   return ok(res, null, "Attendance record deleted");
 });
 
