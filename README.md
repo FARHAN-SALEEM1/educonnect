@@ -6,10 +6,12 @@ Multi-tenant school management platform. One deployment serves many institutes; 
 
 ```
 educonnect direct app/
-├── backend/            Express REST API — 106 endpoints, 19 models  → backend/README.md
+├── backend/            Express REST API — 152 endpoints, 27 models  → backend/README.md
 ├── frontend/           React client — 4 role portals                → frontend/README.md
+├── mobile/             Expo app — parent and teacher screens        → mobile/README.md
 ├── docker-compose.yml  Whole stack in one command
 ├── DEPLOYMENT.md       Going live, three ways                       → DEPLOYMENT.md
+├── DATA.md             What it holds about people                   → DATA.md
 └── docs/               original-artifact.jsx (the prototype this grew from)
 ```
 
@@ -92,5 +94,7 @@ CI runs the suite against a real Postgres on every push — see [.github/workflo
 
 - **[backend/README.md](backend/README.md)** — setup, environment variables, data model, security model, timezones, full endpoint reference, troubleshooting
 - **[frontend/README.md](frontend/README.md)** — architecture, the adapter layer, per-role loading, session handling
+- **[mobile/README.md](mobile/README.md)** — the Expo app: parent and teacher screens, session handling, Urdu on the parent side
 - **[DEPLOYMENT.md](DEPLOYMENT.md)** — Docker Compose, managed platforms, VPS, email setup, go-live checklist, and handling real student data
+- **[DATA.md](DATA.md)** — every piece of personal data the system holds, where it lives, how long it stays, what leaves the server, and the six things a school has to decide before a pilot
 

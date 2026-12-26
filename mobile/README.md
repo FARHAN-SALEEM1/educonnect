@@ -38,3 +38,16 @@ either half were dropped, is written out in
 
 Parent: Dashboard (with attendance), Grades, Fees, Messages, Notices.
 Teacher: Classes, Attendance, Grade Entry, Messages, Notices.
+
+## Language
+
+The parent screens are bilingual — English and اردو, switched from the
+dashboard and remembered on the device. The teacher screens are deliberately
+English: a school office is run in English here, and half-translating a
+teacher's register would be worse than leaving it alone.
+
+That split is enforced, not just intended. `npm run check:i18n` fails if a
+parent screen asks for a phrase that has no translation, and the same check on
+the web side fails if anything outside the parent portal starts reading the
+language setting — a guardian who picks Urdu on a shared school computer must
+not hand Urdu to the teacher who signs in next.
