@@ -8260,7 +8260,29 @@ const TeacherPortal=({user,db,onLogout,onReload,onUser})=>{
       setQuickBusy("");
     }
   };
-  const atRisk=ranked.find(s=>s.average<70||s.att.rate<85)??null;
+  /**
+   * Who this card flags, and why it says which.
+   *
+   * The threshold was 70 here while the engine that produces the real
+   * insights uses 60 (`WEAK` in backend insight.service.js), and so does the
+   * admin's At-Risk Students report, whose own description promises "the AI
+   * engine's own thresholds". A teacher and the office were therefore working
+   * from two different lists, and the teacher's was the longer one — children
+   * between 60% and 70% were at risk on one screen and fine on the other.
+   *
+   * The reason is reported alongside the name because the same child can be
+   * both entries on this card: top of the class on marks and missing half
+   * their lessons. Leading with "averaging 97%" under a heading that says
+   * At-Risk reads like the feature is broken, when the concern is the
+   * attendance.
+   */
+  const AT_RISK_AVERAGE = 60;
+  const AT_RISK_ATTENDANCE = 85;
+  const atRisk=ranked.find(s=>s.average<AT_RISK_AVERAGE||s.att.rate<AT_RISK_ATTENDANCE)??null;
+  const atRiskWhy=atRisk?[
+    atRisk.average<AT_RISK_AVERAGE?`averaging ${atRisk.average}%`:null,
+    atRisk.att.rate<AT_RISK_ATTENDANCE?`attendance ${atRisk.att.rate}%`:null,
+  ].filter(Boolean).join(", "):"";
   const topPerformer=ranked[ranked.length-1]??null;
 
 
@@ -8770,7 +8792,7 @@ const TeacherPortal=({user,db,onLogout,onReload,onUser})=>{
                 <div style={{display:"flex",gap:6,alignItems:"center",marginBottom:10}}><span style={{color:T.gold,animation:"shimmer 2s infinite"}}>✦</span><span style={{fontSize:10,fontWeight:700,color:T.gold,letterSpacing:"1.5px",textTransform:"uppercase"}}>AI Insights</span></div>
                 <div style={{padding:"10px",background:`${T.danger}10`,borderRadius:10,marginBottom:8}}>
                   <div style={{fontSize:11,fontWeight:700,color:T.danger,marginBottom:3}}>⚠ At-Risk</div>
-                  <div style={{fontSize:12,color:T.muted}}>{atRisk?`${atRisk.name} — averaging ${atRisk.average}%${atRisk.att.rate<85?`, attendance ${atRisk.att.rate}%`:""}`:"No students currently at risk."}</div>
+                  <div style={{fontSize:12,color:T.muted}}>{atRisk?`${atRisk.name} — ${atRiskWhy}`:"No students currently at risk."}</div>
                 </div>
                 <div style={{padding:"10px",background:`${T.success}10`,borderRadius:10}}>
                   <div style={{fontSize:11,fontWeight:700,color:T.success,marginBottom:3}}>↑ Top Performer</div>

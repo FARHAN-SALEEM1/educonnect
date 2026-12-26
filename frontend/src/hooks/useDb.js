@@ -196,8 +196,47 @@ async function loadForRole(user) {
   }
 }
 
+/**
+ * The loaded data, but only if it is this person's.
+ *
+ * A reload for the same person keeps the old data on screen, so saving
+ * something does not blank the portal. A different person gets nothing until
+ * their own data has arrived.
+ *
+ * Exported so it can be tested without a DOM — see tests/role-shapes.test.js
+ * and the note in vite.config.js about why there is no renderer here.
+ */
+export const dbForUser = (user, loaded) =>
+  user && loaded?.ownerId === user.id ? loaded.data : null;
+
 export function useDb(user) {
-  const [db, setDb] = useState(null);
+  /**
+   * The data, and whose it is.
+   *
+   * Kept together on purpose. These used to be a bare `db` that the effect
+   * below replaced once the new user's fetch came back — which left one render
+   * where `user` was already the new person and `db` was still the old one's.
+   * App.jsx only gates on `if (!db)`, so that render reached a portal.
+   *
+   * It is not a harmless flicker, because the roles do not share a shape. An
+   * admin's students come from `toLegacyStudentSummary`, which has no
+   * `assessments` field at all; the parent portal reads
+   * `student.assessments.slice(0, 4)`. Switching from an admin session to a
+   * guardian one without a page reload therefore threw
+   * "Cannot read properties of undefined (reading 'slice')" and the guardian
+   * met "Something went wrong" as the first thing the product ever showed
+   * them.
+   *
+   * That is reachable: a school's own reset-password link opens the app with
+   * whoever was last signed in on that computer restored from storage, and
+   * signing in as someone else from there never reloads the page. A shared
+   * family device does the same.
+   *
+   * Pairing the data with its owner makes the mismatch unrepresentable rather
+   * than merely unlikely — `db` is withheld until what is loaded belongs to
+   * the person asking, whatever order the effect and the render happen in.
+   */
+  const [loaded, setLoaded] = useState({ ownerId: null, data: null });
   const [loading, setLoading] = useState(Boolean(user));
   const [error, setError] = useState(null);
   const [nonce, setNonce] = useState(0);
@@ -207,7 +246,7 @@ export function useDb(user) {
 
   useEffect(() => {
     if (!user) {
-      setDb(null);
+      setLoaded({ ownerId: null, data: null });
       setLoading(false);
       return;
     }
@@ -218,7 +257,7 @@ export function useDb(user) {
 
     loadForRole(user)
       .then((next) => {
-        if (!cancelled) setDb(next);
+        if (!cancelled) setLoaded({ ownerId: user.id, data: next });
       })
       .catch((err) => {
         if (!cancelled) setError(err);
@@ -231,6 +270,24 @@ export function useDb(user) {
       cancelled = true;
     };
   }, [user, nonce]);
+
+  const db = dbForUser(user, loaded);
+
+  /**
+   * Part of this hook's shape since before the owner was tracked. Nothing
+   * calls it today — App.jsx passes `reload` under the name `setDb` to the
+   * portals that take it — but it is kept working rather than quietly
+   * dropped, and it now writes through to the owned data so it cannot
+   * reintroduce the mismatch above.
+   */
+  const setDb = useCallback(
+    (next) =>
+      setLoaded((prev) => ({
+        ...prev,
+        data: typeof next === "function" ? next(prev.data) : next,
+      })),
+    []
+  );
 
   return { db, loading, error, reload, setDb };
 }
