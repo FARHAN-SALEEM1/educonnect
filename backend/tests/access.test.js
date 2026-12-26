@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
 import app from "../src/app.js";
+import { requireSetup } from "./helpers/fixtures.js";
 import { prismaRaw } from "../src/config/prisma.js";
 import { accessBlock, hasTrialExpired } from "../src/utils/subscription.js";
 
@@ -79,7 +80,7 @@ afterAll(async () => {
   await prismaRaw.institute.deleteMany({ where: { id: { in: created } } });
 });
 
-const skip = () => !seeded;
+const skip = () => requireSetup(seeded, "access");
 
 /**
  * The setup ran.

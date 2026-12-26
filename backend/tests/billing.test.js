@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
 import crypto from "node:crypto";
 import app from "../src/app.js";
+import { requireSetup } from "./helpers/fixtures.js";
 import { prismaRaw } from "../src/config/prisma.js";
 import { __setProviderForTests } from "../src/services/payments/index.js";
 import { SignatureError } from "../src/services/payments/provider.js";
@@ -153,7 +154,7 @@ afterAll(async () => {
   await prismaRaw.institute.deleteMany({ where: { id: instituteId } });
 });
 
-const skip = () => !seeded;
+const skip = () => requireSetup(seeded, "billing");
 
 /**
  * The setup ran.

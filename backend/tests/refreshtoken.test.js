@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
 import app from "../src/app.js";
+import { requireSetup } from "./helpers/fixtures.js";
 
 /**
  * The refresh token must never reach JavaScript.
@@ -34,7 +35,7 @@ beforeAll(async () => {
   if (res.status !== 200) seeded = false;
 });
 
-const skip = () => !seeded;
+const skip = () => requireSetup(seeded, "refreshtoken");
 
 /**
  * The setup ran.

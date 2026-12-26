@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
 import app from "../src/app.js";
+import { requireSetup } from "./helpers/fixtures.js";
 import { prismaRaw } from "../src/config/prisma.js";
 import { DEFAULT_PASSING, gradingFor, gradingPolicy } from "../src/utils/grading.js";
 
@@ -100,7 +101,7 @@ afterAll(async () => {
     .catch(() => {});
 });
 
-const skip = () => !seeded;
+const skip = () => requireSetup(seeded, "gradingpolicy");
 
 /**
  * The setup ran.

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
 import app from "../src/app.js";
+import { requireSetup } from "./helpers/fixtures.js";
 import { prisma } from "../src/config/prisma.js";
 
 /**
@@ -53,7 +54,7 @@ afterAll(async () => {
   if (created.length) await prisma.notice.deleteMany({ where: { id: { in: created } } });
 });
 
-const skip = () => !seeded;
+const skip = () => requireSetup(seeded, "notices");
 
 /**
  * The setup ran.

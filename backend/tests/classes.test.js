@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
 import app from "../src/app.js";
 import { prismaRaw } from "../src/config/prisma.js";
+import { requireSetup } from "./helpers/fixtures.js";
 
 /**
  * Academic classes and timetable scheduling.
@@ -35,7 +36,10 @@ const login = async (email, password) => {
   return res.status === 200 ? res.body.data.accessToken : null;
 };
 
-const ready = () => Boolean(admin && subjectId);
+const ready = () => {
+  requireSetup(Boolean(admin && subjectId), "classes");
+  return true;
+};
 
 const asAdmin = (method, url) => request(app)[method](url).set("Authorization", `Bearer ${admin}`);
 

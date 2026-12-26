@@ -37,3 +37,36 @@ export const seedPresent = async () =>
       select: { id: true },
     })
   );
+
+/**
+ * Fail loudly when a spec's own setup did not complete.
+ *
+ * Most specs here build a throwaway school in `beforeAll` and set a local
+ * `seeded` flag to false if any step of it fails. That flag used to be read as
+ * `const skip = () => !seeded;`, and every `it` began `if (skip()) return;` —
+ * so a broken setup turned the whole file into tests that ran, asserted
+ * nothing, and reported "passed".
+ *
+ * That is not a theoretical worry. tests/audittrail.test.js was written, ran
+ * green seven times out of seven, and was only found to be asserting nothing
+ * when the code it covered was deliberately removed and the tests still
+ * passed. The cause was one wrong route in the setup — `/api/enrollments`
+ * instead of `/api/subjects/enroll` — which the silent guard swallowed.
+ *
+ * A suite that can quietly stop testing is worse than one that fails, because
+ * the number at the bottom keeps saying everything is fine. So this throws.
+ *
+ * The specs assume a seeded local database, which is how this project is run
+ * and what HANDOFF.md and the README describe; if the seed is missing, the
+ * right answer is to say so, not to pass.
+ */
+export const requireSetup = (seeded, spec) => {
+  if (!seeded) {
+    throw new Error(
+      `${spec}: setup did not complete, so these tests assert nothing. ` +
+        `Check the database is seeded (npm run db:seed) and that every request ` +
+        `in beforeAll still has the route and payload it expects.`
+    );
+  }
+  return false;
+};

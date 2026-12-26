@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import app from "../src/app.js";
+import { requireSetup } from "./helpers/fixtures.js";
 import { prismaRaw } from "../src/config/prisma.js";
 import { emailEnabled, undeliveredReason, esc } from "../src/services/email.service.js";
 
@@ -68,7 +69,7 @@ afterAll(async () => {
   if (inst) await prismaRaw.institute.delete({ where: { id: inst } }).catch(() => {});
 });
 
-const skip = () => !seeded;
+const skip = () => requireSetup(seeded, "email");
 
 /**
  * The setup ran.

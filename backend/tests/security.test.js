@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
 import app from "../src/app.js";
+import { requireSetup } from "./helpers/fixtures.js";
 import { prisma } from "../src/config/prisma.js";
 
 /**
@@ -38,7 +39,7 @@ beforeAll(async () => {
   if (!bhsStudent || !bhsNotice || !bhsTeacher) seeded = false;
 });
 
-const skip = () => !seeded;
+const skip = () => requireSetup(seeded, "security");
 
 /**
  * The setup ran.

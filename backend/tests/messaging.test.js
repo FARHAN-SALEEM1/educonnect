@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
 import app from "../src/app.js";
 import { prismaRaw } from "../src/config/prisma.js";
+import { requireSetup } from "./helpers/fixtures.js";
 
 /**
  * Messaging, end to end through the API.
@@ -29,7 +30,10 @@ let otherInstituteAdmin = null;
 const created = [];
 
 /** Skip cleanly rather than fail when the demo seed isn't present. */
-const ready = () => Boolean(teacher && admin && parent);
+const ready = () => {
+  requireSetup(Boolean(teacher && admin && parent), "messaging");
+  return true;
+};
 
 beforeAll(async () => {
   teacher = await login("hassan@bhs.edu", "teach123");

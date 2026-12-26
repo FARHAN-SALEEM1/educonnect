@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
 import app from "../src/app.js";
+import { requireSetup } from "./helpers/fixtures.js";
 import { prismaRaw } from "../src/config/prisma.js";
 import { currentSession, readSessionId } from "../src/services/session.service.js";
 
@@ -33,7 +34,7 @@ beforeAll(async () => {
   if (!teacher) seeded = false;
 }, 60_000);
 
-const skip = () => !seeded;
+const skip = () => requireSetup(seeded, "tenantsession");
 
 it("built its fixtures", async () => {
   const { seedPresent } = await import("./helpers/fixtures.js");

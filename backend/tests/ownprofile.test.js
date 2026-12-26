@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
 import app from "../src/app.js";
+import { requireSetup } from "./helpers/fixtures.js";
 import { prismaRaw } from "../src/config/prisma.js";
 
 /**
@@ -79,7 +80,7 @@ afterAll(async () => {
     .catch(() => {});
 });
 
-const skip = () => !seeded;
+const skip = () => requireSetup(seeded, "ownprofile");
 
 it("built its fixtures", () => {
   expect(seeded, "throwaway school, teacher and parent were created").toBe(true);
