@@ -3,6 +3,8 @@ import http from "node:http";
 import zlib from "node:zlib";
 import express from "express";
 import request from "supertest";
+import * as Sentry from "@sentry/node";
+import { readFile } from "node:fs/promises";
 
 /**
  * What error reporting is allowed to send.
@@ -191,6 +193,89 @@ describe("error reporting", () => {
  * that most needs pinning. The module under test here is the inert instance
  * the other test files share — imported normally, with no DSN stubbed.
  */
+/**
+ * Why this exists, separately from everything above.
+ *
+ * Every assertion in this file so far goes through `reportFault`, and all of
+ * them passed while the reports a real server sent carried no acting user, no
+ * role, no school and no route. The reason they passed is this environment:
+ * the SDK's Express instrumentation does not patch Express under Vitest, so
+ * `reportFault` is the only thing that ever captures, and its scope is the
+ * only scope. On a real server the instrumentation captures a route's throw
+ * first, and `reportFault`'s better-described copy is dropped as a duplicate.
+ *
+ * So these do not test `reportFault`. They test that the identity sits on the
+ * REQUEST's scope, which is what makes it survive being captured by something
+ * else — the one property a test in this environment can actually hold.
+ */
+describe("naming who is acting, for whatever captures the error", () => {
+  it("puts the identity on the request scope, not on one report", async () => {
+    received.length = 0;
+
+    /**
+     * The identity is set inside a scope that is then left, and the error is
+     * captured outside it. That gap is the whole test. Setting and capturing
+     * back to back proves nothing — the current scope and the request scope
+     * are both in force, so writing to either one passes. In a real request
+     * the scope that was current in `authenticate` is long gone by the time
+     * the instrumentation captures a route's throw, and only data on the
+     * isolation scope is still there.
+     */
+    Sentry.withScope(() => {
+      sentry.identifyForReports({
+        id: "scope-user-id",
+        role: "TEACHER",
+        instituteId: "scope-institute-id",
+      });
+    });
+
+    // Captured the way the SDK's own instrumentation captures it, never
+    // touching reportFault — which is the point.
+    Sentry.captureException(new Error("QA: captured by something other than reportFault"));
+    await sentry.flushReports(5000);
+
+    const payload = received.join("\n");
+    expect(payload).toContain("scope-user-id");
+    expect(payload).toContain("scope-institute-id");
+    expect(payload).toContain("TEACHER");
+  });
+
+  it("takes three named fields, so a whole user cannot leak through it", async () => {
+    received.length = 0;
+
+    // Handed the shape `authenticate` builds, name and email included.
+    sentry.identifyForReports({
+      id: "named-user-id",
+      email: SECRETS.userEmail,
+      name: SECRETS.userName,
+      role: "ADMIN",
+      instituteId: "named-institute-id",
+    });
+
+    Sentry.captureException(new Error("QA: identity must not carry the name"));
+    await sentry.flushReports(5000);
+
+    const payload = received.join("\n");
+    expect(payload).toContain("named-user-id");
+    expect(payload).not.toContain(SECRETS.userEmail);
+    expect(payload).not.toContain(SECRETS.userName);
+  });
+
+  /**
+   * The fix is only a fix if it runs before a route can throw. `authenticate`
+   * is the one place that knows who is acting and is guaranteed to have run.
+   *
+   * This reads the source, which is a weaker thing to do than driving the
+   * middleware — that would want the database and a signed token mocked, and
+   * the suite resets modules around the DSN stub. The pattern is anchored to
+   * the start of a line for a reason found the hard way: the first version
+   * used `toContain`, and it passed with the call commented out.
+   */
+  it("is called by authenticate, which is early enough to matter", async () => {
+    const source = await readFile(new URL("../src/middleware/auth.js", import.meta.url), "utf8");
+    expect(source).toMatch(/^\s*identifyForReports\(req\.user\);\s*$/m);
+  });
+});
 describe("error reporting without a DSN", () => {
   it("is disabled, and reporting is a no-op that returns false", async () => {
     vi.resetModules();

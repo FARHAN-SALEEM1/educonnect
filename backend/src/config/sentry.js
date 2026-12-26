@@ -208,6 +208,44 @@ const routeOf = (req) => {
 };
 
 /**
+ * Name who is acting, for every report this request produces.
+ *
+ * `reportFault` sets the same three things, and for a long time that looked
+ * like enough. It is not. When a route throws, the SDK's own Express
+ * instrumentation captures the error BEFORE our error handler ever runs, so
+ * the event that reaches Sentry is that one — `reportFault`'s properly
+ * described copy is dropped as a duplicate of it. The reports that arrived
+ * carried the stack and nothing else: no acting user, no role, no school, no
+ * route. Exactly the four things that make a report worth having, missing from
+ * every report, while the unit test passed — because under Vitest the
+ * instrumentation never patches Express, so there was no auto-capture to lose
+ * to. Only a real run against a real ingest showed it.
+ *
+ * The fix is to be early rather than clever. Data on the ISOLATION scope
+ * belongs to the request, so whatever captures the error — ours or the SDK's —
+ * carries it. The Node SDK forks a fresh isolation scope per request, which is
+ * what keeps one user's id off another user's report.
+ *
+ * Identity is the id: a cuid, meaningless outside this database. The name and
+ * email sitting next to it on `req.user` are never passed, and the signature
+ * destructures the three fields it wants so that handing it a whole user
+ * cannot quietly start sending them.
+ */
+export const identifyForReports = ({ id, role, instituteId } = {}) => {
+  if (!active) return false;
+
+  try {
+    const scope = Sentry.getIsolationScope();
+    if (id) scope.setUser({ id });
+    if (role) scope.setTag("role", role);
+    if (instituteId) scope.setTag("institute", instituteId);
+    return true;
+  } catch {
+    // Never let describing a report break the request it describes.
+    return false;
+  }
+};
+/**
  * Report a server fault.
  *
  * `req` is read for four things and nothing else: the method, the route

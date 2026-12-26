@@ -3,6 +3,7 @@ import { ApiError } from "../utils/ApiError.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { verifyAccessToken } from "../utils/jwt.js";
 import { accessBlock } from "../utils/subscription.js";
+import { identifyForReports } from "../config/sentry.js";
 
 /**
  * Verifies the Bearer token and attaches the live user record to req.user.
@@ -78,6 +79,11 @@ export const authenticate = asyncHandler(async (req, _res, next) => {
     parentId: user.parent?.id ?? null,
   };
 
+  // Before anything can throw. A fault reported later is captured by the
+  // SDK's Express instrumentation, which runs ahead of our error handler, so
+  // this is the only point early enough for the report to say who was acting.
+  identifyForReports(req.user);
+
   next();
 });
 
@@ -110,6 +116,7 @@ export const scopeToInstitute = (req, _res, next) => {
 
   if (req.user.role === "SUPERADMIN") {
     req.instituteId = requested || null;
+    if (req.instituteId) identifyForReports({ instituteId: req.instituteId });
     return next();
   }
 
@@ -122,6 +129,7 @@ export const scopeToInstitute = (req, _res, next) => {
   }
 
   req.instituteId = req.user.instituteId;
+  identifyForReports({ instituteId: req.instituteId });
   next();
 };
 

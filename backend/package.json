@@ -24,6 +24,7 @@
     "db:restore-check": "node scripts/db-restore-check.js",
     "smtp:verify": "node scripts/verify-smtp.js",
     "sms:verify": "node scripts/verify-sms.js",
+    "sentry:verify": "node scripts/verify-sentry.js",
     "sessions:backfill": "node scripts/backfill-enrollment-sessions.js",
     "scores:inspect": "node scripts/inspect-scores.js",
     "scores:reconcile": "node scripts/reconcile-scores.js",
