@@ -139,6 +139,11 @@ export const listStudents = asyncHandler(async (req, res) => {
                 id: true,
                 name: true,
                 color: true,
+                // Which class the subject belongs to. Two subjects can share
+                // a name — a school that has just promoted a class has last
+                // year's Mathematics and this year's on its books at once —
+                // and the name alone cannot tell them apart.
+                grade: true,
                 // The teacher portal matches its own roster by subject teacher;
                 // without this the name is null and every such filter misses.
                 teacher: { select: { id: true, name: true } },
@@ -296,6 +301,10 @@ export const listStudents = asyncHandler(async (req, res) => {
         enrollmentId: e.id,
         subjectId: e.subject.id,
         name: e.subject.name,
+        // The class this subject is for, so a reader can tell two subjects of
+        // the same name apart. Not the letter grade below, which is this
+        // child's mark in it.
+        subjectGrade: e.subject.grade ?? null,
         color: e.subject.color,
         teacher: e.subject.teacher?.name ?? null,
         teacherId: e.subject.teacher?.id ?? null,
@@ -395,6 +404,7 @@ export const getStudent = asyncHandler(async (req, res) => {
     enrollmentId: e.id,
     subjectId: e.subject.id,
     name: e.subject.name,
+    subjectGrade: e.subject.grade ?? null,
     color: e.subject.color,
     teacher: e.subject.teacher?.name ?? null,
     teacherId: e.subject.teacher?.id ?? null,

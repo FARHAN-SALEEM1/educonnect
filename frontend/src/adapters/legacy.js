@@ -226,6 +226,12 @@ export const toLegacySubjects = (subjects = []) =>
     scored: s.score !== null && s.score !== undefined,
     score: s.score ?? 0,
     /**
+     * The class the subject itself belongs to — "Grade 6" — as distinct from
+     * `grade` below, which is this child's letter in it. Two subjects can
+     * carry the same name, so this is what tells them apart on screen.
+     */
+    subjectGrade: s.subjectGrade ?? null,
+    /**
      * Last term's roll-up for this subject, or null when there is no term
      * behind this one.
      *
@@ -489,6 +495,35 @@ const readList = (names) => {
   return `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`;
 };
 
+/**
+ * The subjects a teacher takes, written out for a sentence.
+ *
+ * Names alone, while they are unambiguous: a teacher who takes Mathematics
+ * for two sections should read "Mathematics", not "Mathematics and
+ * Mathematics". But a school that has promoted a class has two different
+ * subjects called Mathematics on its books — last year's and this year's —
+ * and collapsing those told a teacher with two that they had one. The grade
+ * is added only where the name repeats, so nothing changes for the ordinary
+ * school.
+ */
+export const readSubjectList = (subjects) => {
+  const rows = (subjects ?? [])
+    .map((x) => (typeof x === "string" ? { name: x } : x))
+    .filter((x) => x && x.name);
+  const byName = new Map();
+  for (const r of rows) byName.set(r.name, [...(byName.get(r.name) ?? []), r]);
+  const labels = [];
+  for (const [name, group] of byName) {
+    // Only a name shared across *different* grades needs qualifying. Two rows
+    // of "Mathematics · Grade 6" would read as one subject anyway, so adding
+    // the grade there buys nothing and costs clarity.
+    const grades = new Set(group.map((r) => r.grade).filter(Boolean));
+    if (grades.size < 2) { labels.push(name); continue; }
+    for (const r of group) labels.push(r.grade ? `${name} · ${r.grade}` : name);
+  }
+  return readList(labels);
+};
+
 export const toLegacyTeacher = (t) => ({
   id: t.id,
   code: t.code,
@@ -504,7 +539,7 @@ export const toLegacyTeacher = (t) => ({
    * classes" and told on her own profile that her subject was Islamiat —
    * while the list of her students, right underneath, showed all three.
    */
-  subjectLabel: readList((t.subjects ?? []).map((x) => x?.name ?? x)) || t.subject || "—",
+  subjectLabel: readSubjectList(t.subjects) || t.subject || "—",
   subjects: t.subjects ?? [],
   instId: t.institute?.id ?? t.instituteId ?? null,
   branch: t.branch ? { id: t.branch.id, name: t.branch.name, code: t.branch.code } : null,

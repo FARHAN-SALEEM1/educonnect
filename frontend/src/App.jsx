@@ -415,8 +415,8 @@ const Sel=({label,options,value,onChange,style={}})=>(
     </select>
   </div>
 );
-const Btn=({children,onClick,color=T.forest,text="#fff",style={},out,full,disabled})=>(
-  <button onClick={onClick} disabled={disabled}
+const Btn=({children,onClick,color=T.forest,text="#fff",style={},out,full,disabled,autoFocus})=>(
+  <button onClick={onClick} disabled={disabled} autoFocus={autoFocus}
     style={{background:out?"transparent":disabled?"#E2E8F0":color,color:out?color:disabled?T.muted:text,
       border:out?`1.5px solid ${color}`:"none",borderRadius:10,padding:"10px 22px",fontSize:13,fontWeight:600,
       width:full?"100%":undefined,textAlign:full?"center":undefined,...style,
@@ -529,6 +529,91 @@ const Modal=({title,onClose,children,width=500})=>{
       <div style={{padding:"18px 28px 28px"}}>{children}</div>
     </div>
   </div>
+  );
+};
+
+/**
+ * Asking "are you sure?" in the app's own voice.
+ *
+ * Every confirmation used to be `window.confirm`, which the browser draws
+ * itself. That has three costs the product actually pays:
+ *
+ *  - It cannot be translated. The parent portal is fully translated, Urdu
+ *    included, right down to the direction of the page; a native dialog would
+ *    answer in the browser's language with English "OK"/"Cancel" buttons
+ *    beneath Urdu text. No parent screen asks for confirmation today, so this
+ *    has not yet been seen by anyone — but the first one to need it would
+ *    have inherited the problem silently.
+ *  - A browser can switch it off. After a couple of dialogs Chrome and Firefox
+ *    offer "prevent this page from creating more dialogs", and from then on
+ *    `confirm()` returns false without showing anything. The button simply
+ *    stops working, with no error and nothing on screen to explain it.
+ *  - It blocks the whole tab while it is open, and it cannot be styled, so a
+ *    destructive action looks exactly like a harmless one.
+ *
+ * The replacement is a promise, so each call site keeps its shape: the one
+ * line `if (!window.confirm(msg)) return;` becomes `if (!await confirm(msg))
+ * return;`. Escape, the backdrop and the close cross all answer "no", which is
+ * what dismissing a native dialog does.
+ */
+export const splitConfirmText = (message) => {
+  const [title, ...rest] = String(message ?? "").split("\n\n");
+  return { title: title.trim(), paragraphs: rest.map((x) => x.trim()).filter(Boolean) };
+};
+
+let openConfirm = null;
+
+/**
+ * Ask the question. Resolves true if they said yes, false for anything else.
+ *
+ * Falls back to the browser's own dialog when no host is mounted, so a caller
+ * can never hang waiting for an answer that will not come.
+ */
+export const confirmDialog = (message, opts = {}) =>
+  new Promise((resolve) => {
+    if (!openConfirm) { resolve(window.confirm(message)); return; }
+    openConfirm({ message, ...opts }, resolve);
+  });
+
+/** Mounted once, beside the app. Renders nothing until something asks. */
+export const ConfirmHost = () => {
+  const [state, setState] = useState(null);
+  const pending = useRef(null);
+
+  useEffect(() => {
+    openConfirm = (opts, resolve) => { pending.current = resolve; setState(opts); };
+    return () => {
+      openConfirm = null;
+      // Unmounting with a question on screen would otherwise leave its caller
+      // awaiting a promise that can never settle.
+      pending.current?.(false);
+      pending.current = null;
+    };
+  }, []);
+
+  if (!state) return null;
+
+  const answer = (said) => {
+    const resolve = pending.current;
+    pending.current = null;
+    setState(null);
+    resolve?.(said);
+  };
+
+  const { title, paragraphs } = splitConfirmText(state.message);
+
+  return (
+    <Modal title={title} onClose={() => answer(false)} width={460}>
+      {paragraphs.map((para, i) => (
+        <p key={i} style={{fontSize:14,lineHeight:1.65,color:T.muted,margin:i?"10px 0 0":"0"}}>{para}</p>
+      ))}
+      <div style={{display:"flex",gap:10,justifyContent:"flex-end",marginTop:paragraphs.length?22:4}}>
+        <Btn out onClick={() => answer(false)} autoFocus>{state.cancelLabel ?? "Cancel"}</Btn>
+        <Btn color={state.danger ? T.danger : T.forest} onClick={() => answer(true)}>
+          {state.confirmLabel ?? "Confirm"}
+        </Btn>
+      </div>
+    </Modal>
   );
 };
 const SecHead=({pre,title,action})=>(
@@ -1085,11 +1170,11 @@ const ExamTermsCard=({onSaved})=>{
   };
 
   const removeTerm=async(t)=>{
-    if(!window.confirm(
+    if(!await confirmDialog(
       `Remove "${t.name}" from ${session?.name}?\n\n`+
       "Marks recorded under it are kept — they simply stop belonging to a term, "+
       "and stop counting toward a weighted result."
-    ))return;
+    , {danger:true,confirmLabel:"Remove term"}))return;
     setBusy(t.id);setErr("");setNote("");
     try{
       const r=await api.institutes.removeTerm(session.id,t.id);
@@ -1286,10 +1371,10 @@ const GradingPolicyCard=({onSaved})=>{
 
   const reset=async()=>{
     if(!policy?.defaults)return;
-    if(!window.confirm(
+    if(!await confirmDialog(
       "Put the grading scale back to the platform default?\n\n"+
       "Nothing already recorded changes — result cards are graded from whichever scale is in force when they are read."
-    ))return;
+    , {confirmLabel:"Reset scale"}))return;
     setBusy(true);setErr("");setNote("");
     try{
       const r=await api.institutes.updateGrading({
@@ -2035,7 +2120,20 @@ const ResetPassword=({token,onDone,onRequestNew})=>{
 
   const vPass=f.password?passwordError(f.password):"";
   const mismatch=f.confirm&&f.password!==f.confirm?"The two passwords don't match.":"";
-  const missingToken=!token||token.length<20;
+  /**
+   * Two different broken links, which used to share one message.
+   *
+   * The API issues a 64-character token (`randomBytes(32)` as hex), so
+   * anything much shorter cannot be one and is worth refusing before a round
+   * trip. But both cases said "the reset link is missing its token", which is
+   * plainly untrue when the address ends in `?token=deadbeef` — someone
+   * looking at a token in their own address bar, being told there isn't one,
+   * has no idea what to do next. The threshold stays loose on purpose: it is
+   * a sanity check, not a second implementation of the API's format.
+   */
+  const noToken=!token;
+  const damagedToken=!noToken&&token.length<20;
+  const missingToken=noToken||damagedToken;
 
   const submit=async()=>{
     setBusy(true);setErr("");
@@ -2058,8 +2156,10 @@ const ResetPassword=({token,onDone,onRequestNew})=>{
   );
 
   if(missingToken) return(
-    <AuthCard title="That link looks incomplete"
-      subtitle="The reset link is missing its token. Copy the whole link from the email, or request a new one.">
+    <AuthCard title={noToken?"That link looks incomplete":"That link looks damaged"}
+      subtitle={noToken
+        ? "The reset link is missing its token. Copy the whole link from the email, or request a new one."
+        : "This link has a token, but it is too short to be one of ours — it was probably cut short when it was copied or forwarded. Copy the whole link from the email, or request a new one."}>
       <Btn onClick={onRequestNew} full style={{padding:"12px",fontSize:14,borderRadius:11}}>Request a new link</Btn>
     </AuthCard>
   );
@@ -3987,16 +4087,16 @@ const SuperAdmin=({user,db,setDb,onLogout,onReload})=>{
     }
   };
 
-  const toggleStatus=inst=>{
+  const toggleStatus=async inst=>{
     const suspending=inst.status==="active";
     const first=inst.status==="pending";
-    if(!window.confirm(
+    if(!await confirmDialog(
       suspending
         ? `Suspend ${inst.name}?\n\nEveryone there — admins, teachers and parents — is locked out immediately until you reactivate it. No data is deleted.`
         : first
           ? `Activate ${inst.name}?\n\nIts admin can sign in straight away, and its ${TRIAL_DAYS}-day trial starts today.`
           : `Reactivate ${inst.name}?\n\nIts users will be able to sign in again.`
-    ))return;
+    , {danger:suspending,confirmLabel:suspending?"Suspend":first?"Approve":"Reactivate"}))return;
     run(`status-${inst.id}`,
       ()=>api.institutes.changeStatus(inst.id,suspending?"SUSPENDED":"ACTIVE"),
       `${inst.name} ${suspending?"suspended":first?"activated":"reactivated"}.`);
@@ -4014,10 +4114,10 @@ const SuperAdmin=({user,db,setDb,onLogout,onReload})=>{
    * The typed-name gate went with the wording: it belongs on the erase, which
    * is irreversible, not on a reversible one. Erasing lives in the bin.
    */
-  const removeInstitute=inst=>{
-    if(!window.confirm(
+  const removeInstitute=async inst=>{
+    if(!await confirmDialog(
       `Delete ${inst.name}?\n\nEveryone there is signed out and cannot sign back in, and the school disappears from this list. Nothing is erased — its ${count(inst.students,"student")}, ${count(inst.teachers,"teacher")} and all their records are kept.\n\nYou can restore it, or erase it for good, from the Recycle Bin.`
-    ))return;
+    , {danger:true,confirmLabel:"Delete"}))return;
     run(`del-${inst.id}`,()=>api.institutes.remove(inst.id),`${inst.name} deleted — restorable from the Recycle Bin.`);
     setSelInst(null);
   };
@@ -4623,8 +4723,8 @@ const SuperAdmin=({user,db,setDb,onLogout,onReload})=>{
                         {isSelf
                           ? <span style={{fontSize:11,color:T.muted}}>—</span>
                           : <div style={{display:"flex",gap:6}}>
-                              <Btn onClick={()=>{
-                                if(!window.confirm(`Send ${u.name} a password reset link?\n\nThey are signed out everywhere immediately, and choose a new password themselves via the emailed link.`))return;
+                              <Btn onClick={async()=>{
+                                if(!await confirmDialog(`Send ${u.name} a password reset link?\n\nThey are signed out everywhere immediately, and choose a new password themselves via the emailed link.`, {confirmLabel:"Send link"}))return;
                                 run(`pw-${u.id}`,()=>api.users.resetPassword(u.id),
                                   r=>r.emailed
                                     ? `Reset link sent to ${r.email}. ${u.name} is signed out everywhere; the link expires in ${r.expiresMinutes} minutes.`
@@ -4789,9 +4889,9 @@ const AdminClassesTab=({teachers,students,onChanged})=>{
 
   const archive=async(cls)=>{
     const next=!cls.isArchived;
-    if(next&&!window.confirm(
+    if(next&&!await confirmDialog(
       `Archive ${cls.name} ${cls.section}?\n\nIt disappears from the class list and can no longer be scheduled. Nothing is deleted — its timetable and students stay exactly as they are, and you can restore it at any time.`
-    ))return;
+    , {confirmLabel:"Archive"}))return;
     setBusy(cls.id);
     try{
       await api.classes.archive(cls.id,next);
@@ -5140,9 +5240,9 @@ const AdminTimetableTab=({teachers,onChanged})=>{
   useEffect(()=>{load();},[filters.classId,filters.teacherId,filters.room,filters.academicYear,filters.day]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const remove=async(slot)=>{
-    if(!window.confirm(
+    if(!await confirmDialog(
       `Remove ${slot.subject.name} for ${slot.grade}-${slot.section} on ${DAY_NAMES[slot.dayOfWeek]} at ${slot.startTime??`period ${slot.period}`}?\n\nThis deletes the timetable entry. Attendance and marks already recorded are not affected.`
-    ))return;
+    , {danger:true,confirmLabel:"Remove"}))return;
     setBusy(slot.id);
     try{
       await api.timetable.removeSlot(slot.id);
@@ -5728,7 +5828,7 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
    * notice belongs to the caller's institute, so this is not the only guard.
    */
   const removeNotice=async n=>{
-    if(!window.confirm(`Delete "${n.title}"?\n\nIt will disappear for every teacher and parent who can currently see it.\n\nThis cannot be undone.`))return;
+    if(!await confirmDialog(`Delete "${n.title}"?\n\nIt will disappear for every teacher and parent who can currently see it.\n\nThis cannot be undone.`, {danger:true,confirmLabel:"Delete"}))return;
     setNoticeBusy(n.id);setPErr("");setPNote("");
     try{
       await api.notices.remove(n.id);
@@ -6027,7 +6127,7 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
      * this repeats it verbatim.
      */
     const remind=()=>run("remind",async()=>{
-      if(!window.confirm("Send a fee reminder to every guardian with an unpaid invoice?\n\nEach guardian gets one message listing all their children's outstanding fees."))
+      if(!await confirmDialog("Send a fee reminder to every guardian with an unpaid invoice?\n\nEach guardian gets one message listing all their children's outstanding fees.", {confirmLabel:"Send reminders"}))
         return null;
       const r=await api.fees.remind();
       if(!r.sent) return "No unpaid invoices — nobody needed reminding.";
@@ -6456,7 +6556,7 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
     };
 
     const cancel=async()=>{
-      if(!window.confirm("Stop your subscription renewing?\n\nYou keep full access until the end of the period you've already paid for, and nothing is deleted."))return;
+      if(!await confirmDialog("Stop your subscription renewing?\n\nYou keep full access until the end of the period you've already paid for, and nothing is deleted.", {danger:true,confirmLabel:"Stop renewal"}))return;
       setBusy("cancel");setE2("");
       try{
         await api.billing.cancel();
@@ -6682,7 +6782,7 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
    */
   const resetPw=async record=>{
     if(!record.userId)return;
-    if(!window.confirm(`Send ${record.name} a password reset link?\n\nThey are signed out everywhere immediately, and choose a new password themselves via the emailed link.`))return;
+    if(!await confirmDialog(`Send ${record.name} a password reset link?\n\nThey are signed out everywhere immediately, and choose a new password themselves via the emailed link.`, {confirmLabel:"Send link"}))return;
 
     setResetting(record.userId);setRowErr("");setRowNote("");
     try{
@@ -6711,7 +6811,7 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
       : type==="Teacher"
         ? "\n\nTheir subjects stay, but become unassigned until you restore them."
         : "\n\nTheir marks, attendance and fee records are kept.";
-    if(!window.confirm(`Remove ${record.name}?${extra}\n\nThey disappear from the list, and you can put them back from the Recycle Bin.`))return;
+    if(!await confirmDialog(`Remove ${record.name}?${extra}\n\nThey disappear from the list, and you can put them back from the Recycle Bin.`, {danger:true,confirmLabel:"Remove"}))return;
 
     setDeleting(record.id);setRowErr("");
     try{
@@ -6850,8 +6950,8 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
       </Crd>
     );
 
-    const act=async(key,fn,confirmMsg)=>{
-      if(confirmMsg&&!window.confirm(confirmMsg))return;
+    const act=async(key,fn,confirmMsg,confirmOpts)=>{
+      if(confirmMsg&&!await confirmDialog(confirmMsg, confirmOpts))return;
       setBusy(key);setE2("");
       try{
         const r=await fn();
@@ -6880,7 +6980,7 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
     const cancel=()=>act("cancel",async()=>{
       const r=await api.institutes.cancelMySubscription();
       return {__message:`Cancelled. Active until ${new Date(r.subscriptionEndsAt).toDateString()} — no data is removed.`};
-    },`Cancel your subscription?\n\n• ${inst.name} keeps working until the end of the current period\n• Nothing is deleted — students, staff, marks and fees all stay\n• You can resume any time before it ends\n\nContinue?`);
+    },`Cancel your subscription?\n\n• ${inst.name} keeps working until the end of the current period\n• Nothing is deleted — students, staff, marks and fees all stay\n• You can resume any time before it ends`,{danger:true,confirmLabel:"Cancel subscription",cancelLabel:"Keep it"});
 
     const resume=()=>act("resume",async()=>{
       await api.institutes.resumeMySubscription();
@@ -7042,11 +7142,11 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
     };
 
     const closeSession=async()=>{
-      if(!window.confirm(
+      if(!await confirmDialog(
         `Move ${inst.name} into ${f.toSession}?\n\n`+
         "Do this once every class has been promoted, retained or graduated. "+
         "It changes which session new records belong to; nothing already recorded is altered."
-      ))return;
+      , {danger:true,confirmLabel:"Move session"}))return;
       setBusy("session");setErr("");setNote("");
       try{
         const r=await api.institutes.setSession(f.toSession);
@@ -8161,7 +8261,36 @@ const TeacherPortal=({user,db,onLogout,onReload,onUser})=>{
    * the subject's teacher entirely, so this filter silently matched nothing
    * and left the dashboard roster, quick-grade panel and grade book blank.
    */
-  const mySubjectOf=s=>s.subjects.find(x=>x.teacherId&&x.teacherId===teacher?.id);
+  const mySubjectsOf=s=>s.subjects.filter(x=>x.teacherId&&x.teacherId===teacher?.id);
+
+  /**
+   * One row per student per subject this teacher takes them for.
+   *
+   * This used to be one row per student, with `find` picking whichever of the
+   * teacher's subjects came first. A teacher who takes a class for two
+   * subjects therefore saw one of them, and — because the quick-marks panel
+   * was built from the same list — had no way at all to record a mark in the
+   * other. The ordinary way to end up there is promotion: last year's
+   * Mathematics and this year's are two subjects, often with the same teacher
+   * and the same children, and for a while both are live.
+   */
+  const myRows=myStudents.flatMap(s=>mySubjectsOf(s).map(sub=>({student:s,sub})));
+
+  /**
+   * Qualify a subject by its grade, but only where the bare name is shared
+   * with another of this teacher's subjects. "Mathematics · Grade 6" every
+   * time would be noise for the schools that have one of each.
+   */
+  const subjectTitle=(()=>{
+    const gradesByName=new Map();
+    for(const {sub} of myRows){
+      if(!sub.subjectGrade)continue;
+      gradesByName.set(sub.name,(gradesByName.get(sub.name)??new Set()).add(sub.subjectGrade));
+    }
+    return sub=>(gradesByName.get(sub.name)?.size??0)>1&&sub.subjectGrade
+      ?`${sub.name} · ${sub.subjectGrade}`
+      :sub.name;
+  })();
   const ranked=[...myStudents].filter(s=>s.average>0).sort((a,b)=>a.average-b.average);
 
   /**
@@ -8567,11 +8696,11 @@ const TeacherPortal=({user,db,onLogout,onReload,onUser})=>{
      * by hand that the marks under it do not add up to.
      */
     const recalcBook=async(id)=>{
-      if(!window.confirm(
+      if(!await confirmDialog(
         "Recalculate every score in this subject from its marks?" +
         "\n\nAny score entered by hand is replaced by the average of that student's marks." +
         "\n\nStudents with no marks in this subject are left as they are."
-      ))return;
+      , {danger:true,confirmLabel:"Recalculate"}))return;
       setRecalcing(true);setErr("");setRecalcNote("");
       try{
         const r=await api.subjects.recalculate(id);
@@ -8715,20 +8844,17 @@ const TeacherPortal=({user,db,onLogout,onReload,onUser})=>{
           <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 280px",gap:18}}>
             <Crd style={{padding:"24px"}}>
               <div style={{fontSize:14,fontWeight:700,color:T.ink,marginBottom:16}}>My Students — {teacher.subjectLabel}</div>
-              {myStudents.map(s=>{
-                const sub=mySubjectOf(s);
-                return sub?(
-                  <div key={s.id} style={{display:"flex",gap:12,alignItems:"center",padding:"11px 0",borderBottom:`1px solid ${T.border}`}}>
+              {myRows.map(({student:s,sub})=>(
+                  <div key={`${s.id}:${sub.enrollmentId??sub.id}`} style={{display:"flex",gap:12,alignItems:"center",padding:"11px 0",borderBottom:`1px solid ${T.border}`}}>
                     <Av name={s.name} size={36} bg={`${T.forest}15`} color={T.forest} fs={12}/>
                     <div style={{flex:1}}>
                       <div style={{fontSize:13,fontWeight:600,color:T.ink}}>{s.name}</div>
-                      <div style={{fontSize:11,color:T.muted,marginBottom:4}}>{s.grade} · {sub.name}: {sub.score}%</div>
+                      <div style={{fontSize:11,color:T.muted,marginBottom:4}}>{s.grade} · {subjectTitle(sub)}: {sub.score}%</div>
                       <Bar val={sub.score} color={sub.color} h={3}/>
                     </div>
                     <Bdg label={sub.grade} color={gc(sub.grade)} bg={`${gc(sub.grade)}15`}/>
                   </div>
-                ):null;
-              })}
+              ))}
             </Crd>
             <Crd style={{padding:"24px"}}>
               <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
@@ -8746,19 +8872,18 @@ const TeacherPortal=({user,db,onLogout,onReload,onUser})=>{
                 <Sel label="Term" options={[{v:"",l:"No term"},...sessionTerms.map(t=>({v:t.name,l:t.name}))]}
                   value={quickTerm} onChange={e=>setQuickTerm(e.target.value)} style={{marginBottom:0}}/>
               </div>
-              {!myStudents.some(mySubjectOf)&&(
+              {!myRows.length&&(
                 <div style={{fontSize:12.5,color:T.muted,padding:"10px 0",lineHeight:1.6}}>
                   No students are enrolled in the subjects you teach yet.
                 </div>
               )}
-              {myStudents.map(s=>{
-                const sub=mySubjectOf(s);
-                if(!sub)return null;
+              {myRows.map(({student:s,sub})=>{
                 const key=sub.enrollmentId;
                 return(
-                  <div key={s.id} style={{display:"flex",gap:10,alignItems:"center",padding:"9px 0",borderBottom:`1px solid ${T.border}`}}>
+                  <div key={`${s.id}:${key??sub.id}`} style={{display:"flex",gap:10,alignItems:"center",padding:"9px 0",borderBottom:`1px solid ${T.border}`}}>
                     <span style={{fontSize:12,color:T.muted,flex:1}}>
                       {s.name}
+                      {subjectTitle(sub)!==sub.name&&<span style={{color:T.muted,opacity:.7}}>{` · ${sub.subjectGrade}`}</span>}
                       {/* The subject score, so a teacher can see where the
                           column stands before adding to it. */}
                       <span style={{color:T.muted,opacity:.7}}>{sub.scored?` · ${sub.score}%`:" · no marks yet"}</span>

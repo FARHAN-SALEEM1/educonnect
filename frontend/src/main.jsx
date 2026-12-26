@@ -1,6 +1,6 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import App from "./App.jsx";
+import App, { ConfirmHost } from "./App.jsx";
 
 /**
  * Imported before App on purpose: `sentry.js` calls `Sentry.init` as it loads,
@@ -89,6 +89,12 @@ ReactDOM.createRoot(document.getElementById("root")).render(
   <React.StrictMode>
     <Sentry.ErrorBoundary fallback={<CrashScreen />}>
       <App />
+      {/*
+        Mounted here rather than inside App because App returns a different
+        screen down each of its fifteen branches, and a confirmation has to
+        survive whichever one is on screen.
+      */}
+      <ConfirmHost />
     </Sentry.ErrorBoundary>
   </React.StrictMode>
 );
