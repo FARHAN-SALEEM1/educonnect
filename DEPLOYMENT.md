@@ -448,6 +448,47 @@ children** — encrypt it at rest and restrict who can read it.
 
 **Always take one immediately before running `npx prisma migrate deploy`.**
 
+### 2a. Running it on a schedule
+
+A backup nobody runs is a backup nobody has, and the one thing worse is a
+backup everybody *believes* in. `db:backup` is built to run unattended:
+
+- **It reads the dump back** with `pg_restore --list` before calling it a
+  backup. Size is not readability — a 0-byte dump sat in this project's
+  `backups/` for months between two healthy ones and nothing noticed. This is
+  the cheap half of verification; it proves the file is a dump, not that the
+  data restores. That is `db:restore-check`, below.
+- **It appends one line per run** to `backups/backup-log.txt` — `ok` with the
+  size, or `FAILED` with the reason. Nobody reads a scheduler's console.
+- **It exits non-zero on any failure**, so the scheduler can report it.
+
+**Pruning is opt-in.** Set `BACKUP_KEEP` to how many dumps to keep and older
+ones are removed — but only after a dump that read back, and only in the
+default `backups/` folder. Without `BACKUP_KEEP` nothing is ever deleted, so
+taking a safety copy by hand before a migration cannot cost you your history.
+A failed or unverified backup never prunes: that is how a schedule quietly
+eats a year of dumps and leaves nothing behind them.
+
+**Windows — one run a day at 02:00:**
+
+```powershell
+schtasks /Create /TN "EduConnect daily backup" /SC DAILY /ST 02:00 /TR "cmd /c cd /d \"C:\path\to\backend\" && set BACKUP_KEEP=14 && npm run db:backup"
+```
+
+**Linux host — the same thing in cron:**
+
+```bash
+0 2 * * *  cd /srv/educonnect/backend && BACKUP_KEEP=14 npm run db:backup
+```
+
+Two things this does **not** give you. A scheduled task only runs while the
+machine is on, so a laptop that was shut at 02:00 simply has no backup for
+that day and the log will not say so — it will have no line at all, which is
+what an empty stretch in `backup-log.txt` means. And a dump sitting next to
+the database it came from survives a bad migration, not a dead disk or a lost
+account. Copy them somewhere else, and remember a school's dump is **personal
+data about children**.
+
 ### 3. Know what you have
 
 ```bash
