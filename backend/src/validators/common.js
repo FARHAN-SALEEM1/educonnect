@@ -1,5 +1,9 @@
 import { z } from "zod";
 
+// Side-effect import: installs the fallback wording for fields that carry no
+// message of their own. See validators/messages.js.
+import "./messages.js";
+
 export const idParam = z.object({ id: z.string().min(1, "id is required") });
 
 export const paginationQuery = z.object({
@@ -84,11 +88,11 @@ const EXAMPLE = "For example 03001234567";
  * silently rewritten behind the user's back.
  */
 export const phone = z
-  .string({ invalid_type_error: "Phone number must be text" })
+  .string({ error: "Phone number must be text" })
   .trim()
   .superRefine((v, ctx) => {
     const fail = (message) => {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message });
+      ctx.addIssue({ code: "custom", message });
       return z.NEVER;
     };
 
@@ -110,7 +114,11 @@ const EMAIL_RE =
   /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,}$/;
 
 export const emailField = z
-  .string({ required_error: "Email is required", invalid_type_error: "Email must be text" })
+  // Zod 4 folds `required_error` and `invalid_type_error` into one `error`,
+  // which may be a function. Both messages are worth keeping apart: a missing
+  // field and a field holding a number are different mistakes to the person
+  // filling the form.
+  .string({ error: (issue) => (issue.input === undefined ? "Email is required" : "Email must be text") })
   .trim()
   .toLowerCase()
   .min(1, "Email is required")

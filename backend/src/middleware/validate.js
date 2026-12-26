@@ -1,4 +1,8 @@
 import { ZodError } from "zod";
+
+// Side-effect import: installs the fallback wording for fields that carry no
+// message of their own. See validators/messages.js.
+import "../validators/messages.js";
 import { ApiError } from "../utils/ApiError.js";
 
 /**
@@ -27,7 +31,7 @@ export const validate =
       next();
     } catch (err) {
       if (err instanceof ZodError) {
-        const details = err.errors.map((e) => ({
+        const details = err.issues.map((e) => ({
           field: e.path.join(".") || source,
           message: e.message,
         }));

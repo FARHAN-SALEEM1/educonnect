@@ -47,9 +47,9 @@ describe("Pakistani phone validation", () => {
   });
 
   it("explains the problem rather than saying 'invalid'", () => {
-    expect(phone.safeParse("+923001234567").error.errors[0].message).toMatch(/\+92/);
-    expect(phone.safeParse("0300123456").error.errors[0].message).toMatch(/exactly 11 digits/);
-    expect(phone.safeParse("04001234567").error.errors[0].message).toMatch(/start with 03/);
+    expect(phone.safeParse("+923001234567").error.issues[0].message).toMatch(/\+92/);
+    expect(phone.safeParse("0300123456").error.issues[0].message).toMatch(/exactly 11 digits/);
+    expect(phone.safeParse("04001234567").error.issues[0].message).toMatch(/start with 03/);
   });
 });
 
