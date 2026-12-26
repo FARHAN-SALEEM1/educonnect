@@ -8,8 +8,9 @@ import { netAmount, balanceOf } from "../utils/fees.js";
 import { studentScopeWhere } from "../utils/access.js";
 import { sendFeeReminder } from "../services/email.service.js";
 import { sendFeeReminderSms, undeliveredReason } from "../services/sms.service.js";
+import { markOverdueForInstitute } from "../services/fee.service.js";
 import { notificationEnabled } from "../utils/notifications.js";
-import { DEFAULT_TIMEZONE, dateOnly, todayIn } from "../utils/dates.js";
+import { dateOnly } from "../utils/dates.js";
 import { count } from "../utils/plural.js";
 
 /**
@@ -406,8 +407,6 @@ export const deleteInvoice = asyncHandler(async (req, res) => {
  * late fee. Intended to be run on a schedule (or manually by an admin).
  */
 export const markOverdue = asyncHandler(async (req, res) => {
-  const lateFee = Number(req.body?.lateFee) || 0;
-
   /**
    * One school at a time, always.
    *
@@ -416,6 +415,10 @@ export const markOverdue = asyncHandler(async (req, res) => {
    * for a school — dropped it entirely and flipped every pending invoice on
    * the platform to OVERDUE, applying one school's late fee to all of them.
    * A late fee is a school's own policy and this is a bulk write over money.
+   *
+   * The service refuses a missing id too, but it throws a plain Error, which
+   * reaches a caller as a 500. An admin who left the school unselected has
+   * made an ordinary mistake and should be told so.
    */
   if (!req.instituteId) {
     throw ApiError.badRequest(
@@ -428,24 +431,13 @@ export const markOverdue = asyncHandler(async (req, res) => {
     select: { timezone: true },
   });
 
-  const result = await prisma.feeInvoice.updateMany({
-    where: {
-      instituteId: req.instituteId,
-      status: "PENDING",
-      /**
-       * Overdue once the due day has *passed*, not the moment it begins.
-       *
-       * This compared against `new Date()`, and a due date is stored at
-       * midnight — so a challan due on the 10th turned OVERDUE at 00:00 on
-       * the 10th. The family became a defaulter, was chased by a reminder and
-       * charged the late fee, on the very day the fee was actually due.
-       */
-      dueDate: { lt: todayIn(institute?.timezone || DEFAULT_TIMEZONE) },
-    },
-    data: { status: "OVERDUE", ...(lateFee && { lateFee }) },
+  const { updated } = await markOverdueForInstitute({
+    instituteId: req.instituteId,
+    timezone: institute?.timezone,
+    lateFee: req.body?.lateFee,
   });
 
-  return ok(res, { updated: result.count }, `${count(result.count,"invoice")} marked overdue`);
+  return ok(res, { updated }, `${count(updated,"invoice")} marked overdue`);
 });
 
 /**

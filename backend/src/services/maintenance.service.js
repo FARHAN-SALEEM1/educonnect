@@ -1,5 +1,6 @@
 import { prisma } from "../config/prisma.js";
 import { count as plural } from "../utils/plural.js";
+import { sweepOverdueInvoices } from "./fee.service.js";
 
 /**
  * Housekeeping that would otherwise grow unbounded.
@@ -61,17 +62,55 @@ export async function expireLapsedSubscriptions() {
 /**
  * Runs the sweeps on an interval. Deliberately in-process rather than a cron
  * container: one less moving part to deploy, and the work is trivial.
+ *
+ * Every sweep here is safe to run repeatedly and safe to run twice at once,
+ * which is what makes this survive a second instance: the purges delete rows
+ * that are already dead, and the two status flips only move a record one way.
+ * Nothing here sends anything — if a sweep messaged people, a restart loop
+ * would mean a guardian being texted every few minutes.
+ *
+ * Six hours is a lag, not a deadline. A challan due on the 10th becomes
+ * overdue at midnight on the 11th in the school's own timezone, and this
+ * notices within six hours of that — so a school opening the Fees screen
+ * early on the 11th can still see PENDING for a short while. Faster polling
+ * would be cheap; a school needing the flip to the minute needs a real
+ * scheduler, not a shorter interval.
  */
-export function startMaintenance({ intervalHours = 6 } = {}) {
-  const run = async () => {
+const SWEEPS = [
+  ["overdue invoices", sweepOverdueInvoices],
+  ["lapsed subscriptions", expireLapsedSubscriptions],
+  ["expired refresh tokens", purgeExpiredTokens],
+  ["expired reset tokens", purgeExpiredResetTokens],
+];
+
+/**
+ * One pass of every sweep. Each stands alone.
+ *
+ * These shared one try, so the first throw skipped the rest — a failed token
+ * purge silently stopped subscriptions expiring. With overdue marking in the
+ * chain that would have cost a school its defaulter list over an unrelated
+ * error, so a failure now costs only its own sweep and says which one it was.
+ *
+ * Exported so that isolation can be tested rather than assumed: a test can
+ * make one sweep throw and check the others still ran.
+ */
+export async function runSweepsOnce() {
+  const failed = [];
+
+  for (const [name, sweep] of SWEEPS) {
     try {
-      await expireLapsedSubscriptions();
-      await purgeExpiredTokens();
-      await purgeExpiredResetTokens();
+      await sweep();
     } catch (err) {
-      console.error("[maintenance] sweep failed:", err.message);
+      failed.push(name);
+      console.error(`[maintenance] ${name}: sweep failed:`, err.message);
     }
-  };
+  }
+
+  return { ran: SWEEPS.length, failed };
+}
+
+export function startMaintenance({ intervalHours = 6 } = {}) {
+  const run = () => runSweepsOnce();
 
   run();
   const timer = setInterval(run, intervalHours * 60 * 60 * 1000);
