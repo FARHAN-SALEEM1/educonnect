@@ -353,6 +353,11 @@ const hasAnyMark = (s) =>
  * guardian their unmarked child was "Excellent" while the rank beside it
  * honestly said "No marks recorded yet". Absence of evidence is reported as
  * absence here too.
+ *
+ * The phone works this out too, from its own copy in `mobile/src/insight.ts`,
+ * because the API sends no score. Editing only this one tells a guardian two
+ * different things about one child on two screens, with nothing complaining —
+ * so `tests/score-parity.test.js` runs both copies and requires them to agree.
  */
 export const aiScoreFrom = (insights = [], hasMarks = true) => {
   if (!hasMarks) return null;

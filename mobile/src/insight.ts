@@ -7,6 +7,9 @@
  * to work it out, and they have to work it out identically. A parent who sees
  * 85 on the phone and 72 on the web is not reading one number about one child.
  * This mirrors `frontend/src/adapters/legacy.js`; change one and change both.
+ * That used to be a sentence and nothing else. `frontend/tests/score-parity.test.js`
+ * now runs both copies over the same inputs and fails if they disagree, and
+ * `tests/insight.test.ts` pins what this copy does.
  */
 
 export type Insight = {
