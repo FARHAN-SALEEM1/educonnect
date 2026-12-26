@@ -125,10 +125,22 @@ const describe = (issue) => {
       return `${field} must be one of: ${values.join(", ")}`;
     }
 
+    case "unrecognized_keys": {
+      // Reachable on the routes declared `.strict()`. Zod's own wording is
+      // "Unrecognized key(s) in object: 'amount'"; naming the field the way
+      // every other message here does reads better, and on a payment route the
+      // whole point is that the sender sees their mistake.
+      const keys = issue.keys ?? [];
+      if (!keys.length) return undefined;
+      return keys.length === 1
+        ? `"${keys[0]}" is not a field on this request`
+        : `These are not fields on this request: ${keys.join(", ")}`;
+    }
+
     // Deliberately not handled, so Zod's own wording stands:
     //   invalid_format   — regex and email checks, which already carry
     //                      hand-written messages with a worked example
-    //   not_multiple_of, unrecognized_keys, invalid_union, custom
+    //   not_multiple_of, invalid_union, custom
     default:
       return undefined;
   }

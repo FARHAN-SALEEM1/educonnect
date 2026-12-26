@@ -364,3 +364,38 @@ describe("what the school reads afterwards", () => {
     expect(res.body.message).toContain("None were texted");
   });
 });
+
+
+/**
+ * Found by a QA script that sent `amount` instead of `paidAmount`. Zod strips
+ * an unrecognised key by default, so the field vanished, `paidAmount` was left
+ * undefined — which this route reads as "clear the whole challan" — and a
+ * Rs. 5,000 bill came back paid in full on a Rs. 2,000 payment, with a 200 and
+ * "challan cleared". On a route that moves money, an unrecognised key has to
+ * be an error.
+ */
+describe("a payment posted with the wrong field name", () => {
+  it("is refused instead of clearing the whole challan", async () => {
+    if (skip()) return;
+    const inv = await challan(5000);
+    if (!inv) return;
+
+    const res = await pay(inv.id, { amount: 2000, method: "Cash" });
+    expect(res.status).toBe(422);
+    expect(JSON.stringify(res.body)).toMatch(/amount/);
+
+    const after = await as(admin).get(`/api/fees/${inv.id}`);
+    expect(after.body.data.status).not.toBe("PAID");
+    expect(after.body.data.paidAmount ?? 0).toBe(0);
+  });
+
+  it("still accepts the fields the portal actually sends", async () => {
+    if (skip()) return;
+    const inv = await challan(5000);
+    if (!inv) return;
+
+    const res = await pay(inv.id, { paidAmount: 2000, method: "Cash", reference: "RCPT-1" });
+    expect(res.status).toBe(200);
+    expect(res.body.data.status).not.toBe("PAID");
+  });
+});

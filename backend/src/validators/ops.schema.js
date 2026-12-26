@@ -119,12 +119,35 @@ export const updateInvoiceSchema = z.object({
   notes: z.string().trim().max(240).optional().nullable(),
 }).superRefine(discountWithinAmount);
 
-export const payInvoiceSchema = z.object({
-  paidAmount: z.coerce.number().int().min(0).optional(),
-  method: z.enum(["Cash", "Bank Transfer", "Cheque", "JazzCash", "EasyPaisa", "Card"]).optional(),
-  reference: z.string().trim().max(60).optional().nullable(),
-  paidAt: notFutureDate("Payment date").optional(),
-});
+/**
+ * Recording money against a challan.
+ *
+ * `.strict()`, which almost nothing else here is, because of what the default
+ * does on this one route. `paidAmount` is optional and means "clear the whole
+ * challan" when it is absent — which is the right default for an office
+ * clicking Pay on a settled bill. But `z.object()` strips a key it does not
+ * know rather than objecting, so a caller sending the obvious wrong name
+ *
+ *     POST /api/fees/:id/pay   { "amount": 2000 }
+ *
+ * had `amount` removed, `paidAmount` left undefined, and a Rs. 5,000 challan
+ * stamped paid in full on a Rs. 2,000 payment. A 200 and "challan cleared".
+ * That is exactly how it was found: a QA script sent `amount` and the run
+ * reported success.
+ *
+ * The portal sends `paidAmount`, `method` and sometimes `reference`, so
+ * nothing in the product is affected. What changes is that a mistake in a
+ * future screen, a script, or anything else posting to this route is a 422
+ * naming the key, instead of a family's balance quietly going to zero.
+ */
+export const payInvoiceSchema = z
+  .object({
+    paidAmount: z.coerce.number().int().min(0).optional(),
+    method: z.enum(["Cash", "Bank Transfer", "Cheque", "JazzCash", "EasyPaisa", "Card"]).optional(),
+    reference: z.string().trim().max(60).optional().nullable(),
+    paidAt: notFutureDate("Payment date").optional(),
+  })
+  .strict();
 
 export const feeQuery = z.object({
   studentId: z.string().optional(),
