@@ -8656,7 +8656,16 @@ const TeacherPortal=({user,db,onLogout,onReload,onUser})=>{
   /** A student's result card, opened from the class roster. */
   const[reportCard,setReportCard]=useState(null);
   const[modal,setModal]=useState(null);
-  useCloseOnTab(tab,setReportCard,setModal,setNoticeModal);
+  /**
+   * Printing the whole class's cards, the end-of-term job.
+   *
+   * The admin has had this since it was built, and the class teacher — who
+   * is the one who actually hands the cards out — had to open and print them
+   * one child at a time. Named printCards because `classCards` below is
+   * already this portal's per-subject class breakdown.
+   */
+  const[printCards,setPrintCards]=useState(false);
+  useCloseOnTab(tab,setReportCard,setModal,setNoticeModal,setPrintCards);
   const inst=db.institutes.find(i=>i.id===user.inst)||db.institutes[0];
   const teacher=db.teachers.find(t=>t.id===user.ref)||db.teachers[0];
   const myStudents=db.students.filter(s=>s.instId===user.inst);
@@ -9255,7 +9264,14 @@ const TeacherPortal=({user,db,onLogout,onReload,onUser})=>{
       )}
       {tab==="classes"&&(
         <div style={{animation:"fadeUp .35s"}}>
-          <SecHead pre="Teaching" title="My Classes"/>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",flexWrap:"wrap",gap:12}}>
+            <SecHead pre="Teaching" title="My Classes"/>
+            {classCards.length>0&&(
+              <Btn out color={T.forest} onClick={()=>setPrintCards(true)} style={{padding:"9px 16px",fontSize:13}}>
+                ▤ Result Cards for a Class
+              </Btn>
+            )}
+          </div>
           {!classCards.length&&<Crd style={{padding:"26px",fontSize:13,color:T.muted}}>
             You aren't assigned to any classes yet. Once an admin enrols students in a subject you teach, it appears here.
           </Crd>}
@@ -9477,6 +9493,9 @@ const TeacherPortal=({user,db,onLogout,onReload,onUser})=>{
         </div>
       )}
       {reportCard&&<ReportCardModal studentId={reportCard} onClose={()=>setReportCard(null)}/>}
+      {/* The teacher's own roster is already scoped to them by the API, so
+          this is their classes and nobody else's. */}
+      {printCards&&<ClassResultCardsModal db={{students:myStudents}} onClose={()=>setPrintCards(false)}/>}
       {noticeModal&&(
         <NoticeComposer
           notice={noticeModal==="new"?null:noticeModal}
