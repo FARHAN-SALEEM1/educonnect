@@ -5402,6 +5402,34 @@ aur GRADUATED student ki attendance (blocker #12). Teeno par wajah section 6n ke
   **lagana** — teeno ke liye aage ki tareekh jaayaz hai, aur test isay pin karta hai
 
 ---
+
+## Poore saal ka chakkar — `npm run year-walk`
+
+```
+npm run year-walk              # school banao, saal chalao, purge karo
+npm run year-walk -- --keep    # school chhor do, khud dekhne ke liye
+```
+
+Unit tests har endpoint ko alag parakhte hain, `scale-probe` ye batata hai ke kitna
+tez hai. Dono mein se koi ye nahi batata ke **saal bhar istemal ke baad tukde aapas
+mein mil bhi rahe hain ya nahi** — jo asal sawal school ka hai: October mein teacher
+ne jo number theek kiya tha, wo March ke card par **aik baar** aata hai ya do? Jo
+challan family ne do qiston mein chukaya, wo class promote hone ke baad bhi chukta
+hua hai? Purana record move ke baad bacha?
+
+Script aik school banati hai aur poora saal chalti hai: 20 admissions → do hafton ke
+register → do term ke marks (beech mein aik sheet jaan boojh kar dobara bhari jaati
+hai) → 20 challan aur aik family jo aadha phir baaqi deti hai → result card ke numbers
+→ class ka promotion → aur aakhir mein ye ke **pichle saal ka sab kuch jaga par hai**.
+Koi check gira to exit code 1, taake CI pakad sake. Jo school banati hai wohi mitati
+hai; kisi aur data ko haath nahi lagati.
+
+Ye us run ke baad likhi gayi jisme admissions, marks, fees aur promotion — chaaron
+ek sath badle the. Har ek alag se durust tha. Chaaron ka **jorr** kisi ne nahi dekha
+tha, aur yahi wo jagah hai jahan aisi tabdeeliyan girti hain.
+
+
+---
 ---
 
 # APPENDIX A — 2026-08-14 handoff ka reference material

@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "EduConnect SaaS — multi-institute school management platform REST API",
+  "description": "EduConnect SaaS \u2014 multi-institute school management platform REST API",
   "main": "src/server.js",
   "engines": {
     "node": ">=18.0.0"
@@ -31,7 +31,8 @@
     "scores:decide": "node scripts/apply-score-decision.js",
     "test": "vitest run",
     "test:watch": "vitest",
-    "setup": "node scripts/guard-destructive.js \"setup\" && prisma generate && prisma migrate dev --name init && node prisma/seed.js"
+    "setup": "node scripts/guard-destructive.js \"setup\" && prisma generate && prisma migrate dev --name init && node prisma/seed.js",
+    "year-walk": "node scripts/year-walk.js"
   },
   "prisma": {
     "seed": "node prisma/seed.js"
