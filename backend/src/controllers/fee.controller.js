@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma.js";
 import { ApiError } from "../utils/ApiError.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
@@ -241,54 +242,85 @@ export const generateInvoices = asyncHandler(async (req, res) => {
 
 /** POST /api/fees/:id/pay — record a payment. */
 export const payInvoice = asyncHandler(async (req, res) => {
-  const invoice = await prisma.feeInvoice.findFirst({
-    where: { id: req.params.id, ...(req.instituteId && { instituteId: req.instituteId }) },
-    include: { student: { select: { name: true } } },
-  });
-
-  if (!invoice) throw ApiError.notFound("Invoice not found");
-  if (invoice.status === "WAIVED") throw ApiError.badRequest("This invoice has been waived");
-
-  const due = netAmount(invoice);
-  const alreadyPaid = invoice.paidAmount ?? 0;
-  const balance = due - alreadyPaid;
-
-  if (balance <= 0) throw ApiError.badRequest("This invoice is already paid in full");
-
   /**
-   * An instalment, not a settlement.
+   * Reading the balance and writing the new one must be one step.
    *
-   * This used to stamp the invoice PAID for whatever was handed over, so a
-   * family paying Rs. 3,000 of an Rs. 11,500 challan settled the whole thing:
-   * the remaining Rs. 8,500 left the pending total, left the defaulters report
-   * and left the reminders, and nothing anywhere said it was still owed.
+   * It was two, and money went missing between them. Both clerks at a front
+   * desk taking Rs. 3,000 on the same challan at the same moment each read
+   * "nothing paid yet", each worked out a new total of Rs. 3,000, and each
+   * wrote it: both were answered "PKR 3,000 received", the drawer held
+   * Rs. 6,000 and the books held Rs. 3,000. Six at once lost Rs. 4,000 of
+   * Rs. 6,000. Nobody was told — every one of those requests returned 200.
+   *
+   * The challan is locked for the length of the write, so the second clerk
+   * reads the first clerk's total and adds to it. The lock is on the one
+   * invoice, so every other family's payments carry on in parallel.
+   *
+   * This also makes the over-payment guard mean something. It compared
+   * against a balance that could already be stale by the time it was
+   * enforced, which is how a challan could take more than it was owed.
    */
-  const payment = req.body.paidAmount ?? balance;
-  if (payment <= 0) throw ApiError.badRequest("A payment has to be more than zero");
-  if (payment > balance) {
-    throw ApiError.badRequest(
-      `That is more than the Rs. ${balance.toLocaleString("en-PK")} still due on this invoice` +
-        (alreadyPaid ? ` (Rs. ${alreadyPaid.toLocaleString("en-PK")} already received).` : ".")
-    );
-  }
+  const { invoice, due, payment, paidTotal, settled, updated } = await prisma.$transaction(async (tx) => {
+    const locked = await tx.$queryRaw`
+      SELECT id FROM fee_invoices
+      WHERE id = ${req.params.id}
+      ${req.instituteId ? Prisma.sql`AND "instituteId" = ${req.instituteId}` : Prisma.empty}
+      FOR UPDATE`;
+    if (!locked.length) throw ApiError.notFound("Invoice not found");
 
-  const paidTotal = alreadyPaid + payment;
-  const settled = paidTotal >= due;
+    const invoice = await tx.feeInvoice.findFirst({
+      where: { id: req.params.id, ...(req.instituteId && { instituteId: req.instituteId }) },
+      include: { student: { select: { name: true } } },
+    });
 
-  const updated = await prisma.feeInvoice.update({
-    where: { id: invoice.id },
-    data: {
-      // An unsettled invoice keeps the status it had, so one that was already
-      // overdue does not quietly become current because something was paid.
-      ...(settled && { status: "PAID" }),
-      paidAmount: paidTotal,
-      // The date the challan was cleared. Left alone while a balance remains,
-      // so "Paid On" never claims a challan was settled that was not.
-      ...(settled && { paidAt: req.body.paidAt ?? new Date() }),
-      method: req.body.method ?? invoice.method ?? "Cash",
-      ...(req.body.reference !== undefined && { reference: req.body.reference }),
-    },
-    include: { student: { select: { id: true, name: true, rollNo: true } }, items: { orderBy: { createdAt: "asc" } } },
+    if (!invoice) throw ApiError.notFound("Invoice not found");
+    if (invoice.status === "WAIVED") throw ApiError.badRequest("This invoice has been waived");
+
+    const due = netAmount(invoice);
+    const alreadyPaid = invoice.paidAmount ?? 0;
+    const balance = due - alreadyPaid;
+
+    if (balance <= 0) throw ApiError.badRequest("This invoice is already paid in full");
+
+    /**
+     * An instalment, not a settlement.
+     *
+     * This used to stamp the invoice PAID for whatever was handed over, so a
+     * family paying Rs. 3,000 of an Rs. 11,500 challan settled the whole
+     * thing: the remaining Rs. 8,500 left the pending total, left the
+     * defaulters report and left the reminders, and nothing anywhere said it
+     * was still owed.
+     */
+    const payment = req.body.paidAmount ?? balance;
+    if (payment <= 0) throw ApiError.badRequest("A payment has to be more than zero");
+    if (payment > balance) {
+      throw ApiError.badRequest(
+        `That is more than the Rs. ${balance.toLocaleString("en-PK")} still due on this invoice` +
+          (alreadyPaid ? ` (Rs. ${alreadyPaid.toLocaleString("en-PK")} already received).` : ".")
+      );
+    }
+
+    const paidTotal = alreadyPaid + payment;
+    const settled = paidTotal >= due;
+
+    const updated = await tx.feeInvoice.update({
+      where: { id: invoice.id },
+      data: {
+        // An unsettled invoice keeps the status it had, so one that was
+        // already overdue does not quietly become current because something
+        // was paid.
+        ...(settled && { status: "PAID" }),
+        paidAmount: paidTotal,
+        // The date the challan was cleared. Left alone while a balance
+        // remains, so "Paid On" never claims a challan was settled that was not.
+        ...(settled && { paidAt: req.body.paidAt ?? new Date() }),
+        method: req.body.method ?? invoice.method ?? "Cash",
+        ...(req.body.reference !== undefined && { reference: req.body.reference }),
+      },
+      include: { student: { select: { id: true, name: true, rollNo: true } }, items: { orderBy: { createdAt: "asc" } } },
+    });
+
+    return { invoice, due, payment, paidTotal, settled, updated };
   });
 
   audit(req, {

@@ -177,12 +177,44 @@ describe("position in class", () => {
     }
   });
 
-  it("agrees with the figure GET /students/:id already showed", async () => {
+  /**
+   * The two figures answer two questions, and only agree while those questions
+   * are the same one.
+   *
+   * `GET /students/:id` is about today: the class this child sits in now.
+   * The card is about the year it covers. Those are the same class right up
+   * until the school promotes, and different afterwards — a school promotes
+   * its classes and rolls the session over as two separate acts, so between
+   * them a child is in next year's room while this year's card still belongs
+   * to the room they sat it in.
+   *
+   * This used to demand they always match, which quietly assumed no school
+   * had ever pressed Promote. When one had, the spec failed and the product
+   * was right.
+   */
+  it("agrees with the figure GET /students/:id shows, while both mean the same class", async () => {
     if (skip()) return;
     const report = (await as(admin).get(`/api/students/${studentId}/report`)).body.data;
     const detail = (await as(admin).get(`/api/students/${studentId}`)).body.data;
-    expect(report.rank).toBe(detail.rank);
-    expect(report.classSize).toBe(detail.classSize);
+
+    const sameClass =
+      report.student.grade === report.student.currentGrade &&
+      report.student.section === report.student.currentSection;
+
+    if (sameClass) {
+      expect(report.rank).toBe(detail.rank);
+      expect(report.classSize).toBe(detail.classSize);
+      return;
+    }
+
+    // Promoted out of the year the card covers. The card must say so plainly
+    // rather than quietly printing one class under another's heading.
+    expect(`${report.student.currentGrade} ${report.student.currentSection}`)
+      .not.toBe(`${report.student.grade} ${report.student.section}`);
+    expect(detail.classSize).toBeGreaterThan(0);
+    expect(report.classSize).toBeGreaterThan(0);
+    if (report.rank !== null) expect(report.rank).toBeLessThanOrEqual(report.classSize);
+    if (detail.rank !== null) expect(detail.rank).toBeLessThanOrEqual(detail.classSize);
   });
 
   it("ranks the whole class consistently — every place taken once, best average first", async () => {
@@ -202,22 +234,43 @@ describe("position in class", () => {
      * child the API correctly 404s, and expected a class of six where five
      * remained.
      */
-    const classmates = await prismaRaw.student.findMany({
-      where: {
-        instituteId: me.instituteId,
-        grade: me.grade,
-        section: me.section,
-        status: "ACTIVE",
-        deletedAt: null,
-      },
+    /**
+     * The register the card is about, not the register as it stands today.
+     *
+     * Asking the school for "everyone in Zain's grade and section" answers a
+     * question about this morning. The card answers one about a school year,
+     * and a promotion puts those two apart: the children who sat 2026-27 in
+     * Grade 9 B are in Grade 10 A now, and a child admitted straight into
+     * Grade 10 A last week never sat in that room at all.
+     *
+     * So the group is taken from what each card itself says it covers —
+     * `student.grade`/`section` is the class of the year, `currentGrade`/
+     * `currentSection` the class of today. Grouping on the former is a real
+     * check and not a copy of the rule being checked: it asks whether every
+     * card that claims to be about one class tells the same story about it.
+     */
+    const everyone = await prismaRaw.student.findMany({
+      where: { instituteId: me.instituteId, status: "ACTIVE", deletedAt: null },
       select: { id: true },
     });
 
-    const seen = [];
-    for (const c of classmates) {
+    const cards = [];
+    for (const c of everyone) {
       const d = (await as(admin).get(`/api/students/${c.id}/report`)).body.data;
-      seen.push({ rank: d.rank, average: d.average, classSize: d.classSize });
+      if (!d?.student) continue;
+      cards.push({
+        id: c.id,
+        cardClass: `${d.student.grade}|${d.student.section}`,
+        rank: d.rank, average: d.average, classSize: d.classSize,
+      });
     }
+
+    const mine = cards.find((c) => c.id === studentId)?.cardClass;
+    expect(mine).toBeTruthy();
+    const classmates = cards.filter((c) => c.cardClass === mine);
+    expect(classmates.length).toBeGreaterThan(0);
+
+    const seen = classmates;
 
     // everyone agrees how big the class is, ranked or not
     expect(seen.every((r) => r.classSize === classmates.length)).toBe(true);
@@ -294,25 +347,65 @@ describe("position in class", () => {
     const d = (await as(parent).get(`/api/students/${studentId}/report`)).body.data;
     const me = await prismaRaw.student.findUnique({
       where: { id: studentId },
-      select: { instituteId: true, grade: true, section: true },
+      select: { instituteId: true },
     });
     // Same reason as above: raw client, so the soft-delete filter is explicit.
-    const inClass = await prismaRaw.student.count({
-      where: {
-        instituteId: me.instituteId,
-        grade: me.grade,
-        section: me.section,
-        status: "ACTIVE",
-        deletedAt: null,
-      },
-    });
     const inSchool = await prismaRaw.student.count({
       where: { instituteId: me.instituteId, status: "ACTIVE", deletedAt: null },
     });
 
-    expect(d.classSize).toBe(inClass);
-    if (inSchool > inClass) expect(d.classSize).toBeLessThan(inSchool);
+    expect(d.classSize).toBeGreaterThan(0);
+    expect(d.classSize).toBeLessThan(inSchool);
+    // The child is on their own register, so a position can never exceed it.
+    if (d.rank !== null) expect(d.rank).toBeLessThanOrEqual(d.classSize);
   });
+
+  /**
+   * A child admitted after the year the card covers is not on that card.
+   *
+   * This is what promotion leaves behind, and it went untested until a real
+   * one caught it out. Five children sat 2026-27 in Grade 9 B and were
+   * promoted into Grade 10 A; a sixth was then admitted straight into Grade
+   * 10 A. Ranking that sixth child on a 2026-27 card would put them in a room
+   * they were never in, and would quietly add one to every classmate's "of N"
+   * — a parent reading "4th of 6" for a year that had five children in it.
+   *
+   * The register the card is about is therefore allowed to be *smaller* than
+   * today's class, and a child who joined later must not appear on it.
+   */
+  it("leaves out a child who joined the class after that year", async () => {
+    if (skip()) return;
+    const card = (await as(admin).get(`/api/students/${studentId}/report`)).body.data;
+    const me = await prismaRaw.student.findUnique({
+      where: { id: studentId },
+      select: { instituteId: true },
+    });
+
+    const todaysClass = await prismaRaw.student.findMany({
+      where: {
+        instituteId: me.instituteId,
+        grade: card.student.currentGrade,
+        section: card.student.currentSection,
+        status: "ACTIVE",
+        deletedAt: null,
+      },
+      select: { id: true },
+    });
+
+    // Everyone sitting in the room today, asked which class their own card is
+    // about. Only those whose card names the same class belong on this one.
+    let onThisCard = 0;
+    for (const c of todaysClass) {
+      const d = (await as(admin).get(`/api/students/${c.id}/report`)).body.data;
+      if (
+        d?.student?.grade === card.student.grade &&
+        d?.student?.section === card.student.section
+      ) onThisCard += 1;
+    }
+
+    expect(card.classSize).toBe(onThisCard);
+    expect(card.classSize).toBeLessThanOrEqual(todaysClass.length);
+  }, 30000);
 });
 
 describe("who may ask for a result card", () => {

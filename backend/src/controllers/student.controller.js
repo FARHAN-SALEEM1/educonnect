@@ -2,10 +2,11 @@ import { prisma, prismaRaw } from "../config/prisma.js";
 import { ApiError } from "../utils/ApiError.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { created, ok, paginate, pageMeta } from "../utils/response.js";
-import { nextStudentCode, reserveCodes } from "../utils/codes.js";
+import { nextStudentCode, reserveCodes, withFreshCode } from "../utils/codes.js";
 import { audit } from "../utils/audit.js";
 import { assertBranchInInstitute, findAccessibleStudent, studentScopeWhere } from "../utils/access.js";
-import { spellingProblem, spellings } from "../utils/classNames.js";
+import { describeClash, spellingClashes, spellingProblem, spellings } from "../utils/classNames.js";
+import { describeTidying, readDate, tidyPhone } from "../utils/importTidy.js";
 import { policyFor } from "../services/grading.service.js";
 import { PLAN_PUBLIC } from "../utils/publicFields.js";
 import {
@@ -569,6 +570,32 @@ export const createStudent = asyncHandler(async (req, res) => {
   assertSeatsAvailable(institute, institute._count.students, 1);
 
   /**
+   * Counting the seats and taking one has to be one step.
+   *
+   * It was two. Six admissions arriving together all counted the same eleven
+   * students, all saw a seat free, and all took it: a school capped at twelve
+   * finished with fourteen, and the next admission was refused with "14 of 12
+   * seats used" — a message that states the contradiction out loud. Billing
+   * runs off that cap, so the gap is the vendor's, not the school's, but a
+   * limit that quietly is not a limit is still a broken promise on both sides.
+   *
+   * The institute row is locked for the length of the admission, so every
+   * admission into one school queues behind the last and counts what the one
+   * before it actually wrote. Admissions into other schools are untouched.
+   * The check above is left where it is: it runs before the lock and refuses
+   * the obvious cases without serialising anything, and the one below is the
+   * one that decides.
+   *
+   * The bulk importer does not need this — it reserves its whole batch in a
+   * single check and writes it in one go.
+   */
+  const seatGuard = async (tx) => {
+    await tx.$executeRaw`SELECT id FROM institutes WHERE id = ${instituteId} FOR UPDATE`;
+    const live = await tx.student.count({ where: { instituteId, deletedAt: null } });
+    assertSeatsAvailable(institute, live, 1);
+  };
+
+  /**
    * A roll number the recycle bin is holding.
    *
    * Without this the insert fails on the unique constraint, and the admin is
@@ -599,10 +626,13 @@ export const createStudent = asyncHandler(async (req, res) => {
 
   Object.assign(data, await spellLikeTheClass(instituteId, data.grade, data.section));
 
-  const code = await nextStudentCode(instituteId);
   const academicSessionId = subjectIds?.length ? await currentSessionId(instituteId) : null;
 
-  const student = await prisma.student.create({
+  // The code is ours to issue, so a clash on it is ours to resolve — see
+  // withFreshCode. Anything else the admin typed still fails as it did.
+  const student = await withFreshCode(() => nextStudentCode(instituteId), (code) => prisma.$transaction(async (tx) => {
+    await seatGuard(tx);
+    return tx.student.create({
     data: {
       ...data,
       code,
@@ -624,7 +654,8 @@ export const createStudent = asyncHandler(async (req, res) => {
       }),
     },
     include: { parent: true, enrollments: { include: { subject: true } } },
-  });
+    });
+  }));
 
   audit(req, { action: "student.create", entity: "Student", entityId: student.id });
   return created(res, student, `${student.name} admitted successfully`);
@@ -696,6 +727,33 @@ export const importStudents = asyncHandler(async (req, res) => {
   const sectionSpellings = spellings(existing.map((s) => s.section));
 
   /**
+   * A file that disagrees with itself, caught before anything is written.
+   *
+   * The near-miss check below compares each row against the spellings the
+   * school already uses, which is no help at all on the first file a school
+   * ever sends — an empty school has no spellings, so a roster writing the
+   * same class as "Grade 5", "grade 5", "Grade  5", "5" and "Class 5" imported
+   * five separate year groups. Nothing failed. The register, the class rank,
+   * the attendance sheet and the end-of-year promotion then quietly worked on
+   * five classes of sixty rather than one of three hundred, and the school had
+   * no way to see why.
+   *
+   * This refuses the whole file, `partial` or not: half of a contradictory
+   * roster still creates the phantom classes, and the fix is one find-and-
+   * replace in a spreadsheet rather than an afternoon in the recycle bin.
+   */
+  const clashes = [
+    ...spellingClashes(rows.map((r) => r.grade)).map((c) => describeClash("grade", c)),
+    ...spellingClashes(rows.map((r) => r.section)).map((c) => describeClash("section", c)),
+  ];
+  if (clashes.length) {
+    throw ApiError.unprocessable(
+      `This file writes the same class more than one way — nothing was imported.`,
+      clashes.map((message) => ({ problems: [message] }))
+    );
+  }
+
+  /**
    * The classes the school runs.
    *
    * A class holds no student rows — the class page, the register and the
@@ -724,9 +782,50 @@ export const importStudents = asyncHandler(async (req, res) => {
   const errors = [];
   const seenRolls = new Set();
 
+  /**
+   * What the import had to read rather than take verbatim.
+   *
+   * Reported back to the admin, because a file that was tidied silently is a
+   * file nobody checks. See utils/importTidy.js for why tidying happens here
+   * and not in the validator every other route shares.
+   */
+  const tidied = { phones: 0, dates: 0, assumedDayFirst: 0 };
+
   rows.forEach((row, index) => {
     const line = index + 2; // +1 for zero-index, +1 for the header row
     const problems = [];
+
+    /**
+     * Read the file's own spelling of a phone number and a date before any
+     * rule looks at them. A school's export writes 0300-1234567 and 15/06/2014
+     * because that is how a register is written here; the stored value is
+     * still the one canonical form, and the validators below are unchanged.
+     */
+    const phoneHere = tidyPhone(row.phone);
+    const guardianPhoneHere = tidyPhone(row.guardianPhone);
+    const rowTidied = {
+      phones: (phoneHere.changed ? 1 : 0) + (guardianPhoneHere.changed ? 1 : 0),
+      dates: 0,
+      assumedDayFirst: 0,
+    };
+    row = { ...row, phone: phoneHere.value, guardianPhone: guardianPhoneHere.value };
+
+    let dobValue = row.dob;
+    if (row.dob != null && String(row.dob).trim()) {
+      const read = readDate(row.dob);
+      if (read.value) {
+        if (read.form !== "iso") rowTidied.dates += 1;
+        if (read.form === "assumedDayFirst") rowTidied.assumedDayFirst += 1;
+        dobValue = read.value;
+      } else {
+        dobValue = null;
+        problems.push(
+          `dob "${String(row.dob).trim().slice(0, 20)}" is not a date we can read — ` +
+            `15/06/2014, 15-Jun-2014 and 2014-06-15 all work`
+        );
+      }
+    }
+    row = { ...row, dob: dobValue };
 
     if (!row.name?.trim()) problems.push("name is required");
     if (!row.grade?.trim()) problems.push("grade is required");
@@ -766,10 +865,6 @@ export const importStudents = asyncHandler(async (req, res) => {
       }
     }
 
-    if (row.dob && Number.isNaN(new Date(row.dob).getTime())) {
-      problems.push("dob is not a valid date (use YYYY-MM-DD)");
-    }
-
     // Email and both phone columns go through the same rules as every other route.
     const guardianEmail = emailProblem(row.guardianEmail, "guardianEmail");
     if (guardianEmail.problem) problems.push(guardianEmail.problem);
@@ -782,6 +877,13 @@ export const importStudents = asyncHandler(async (req, res) => {
       errors.push({ line, name: row.name ?? "(blank)", problems });
       return;
     }
+
+    // Counted here rather than where it was read, so the figure reported to
+    // the admin describes the rows that were actually written. A row tidied
+    // and then rejected for some other reason changed nothing.
+    tidied.phones += rowTidied.phones;
+    tidied.dates += rowTidied.dates;
+    tidied.assumedDayFirst += rowTidied.assumedDayFirst;
 
     seenRolls.add(roll);
     // Carry the normalised address forward so the guardian lookup and the
@@ -946,8 +1048,12 @@ export const importStudents = asyncHandler(async (req, res) => {
       seatsRemaining: seats - result.madeStudents.length,
       students: result.madeStudents,
       errors,
+      // Only the rows that made it were tidied, so the count matches what was
+      // actually written rather than what the file contained.
+      readAs: describeTidying(tidied),
     },
-    `Imported ${count(result.madeStudents.length,"student")}${errors.length ? `, skipped ${errors.length}` : ""}.`
+    `Imported ${count(result.madeStudents.length,"student")}${errors.length ? `, skipped ${errors.length}` : ""}.` +
+      (describeTidying(tidied) ? ` ${describeTidying(tidied)}` : "")
   );
 });
 
@@ -1699,11 +1805,29 @@ export const promoteStudents = asyncHandler(async (req, res) => {
   const span = defaultSpan(toSession, 4);
   if (!span) throw ApiError.badRequest(`"${toSession}" is not a session this can date.`);
 
-  const destination = await prisma.academicSession.upsert({
-    where: { instituteId_name: { instituteId: institute.id, name: toSession } },
-    create: { instituteId: institute.id, name: toSession, ...span, isCurrent: false },
-    update: {},
-  });
+  /**
+   * Retried once, because an admin presses Promote twice when it feels slow.
+   *
+   * `upsert` is a read and then a write, and (instituteId, name) is unique,
+   * so two runs arriving together both found no session and both tried to
+   * create it. One won; the other was answered 409 "That name is already in
+   * use" — about a session name the admin never typed, on a button that
+   * promotes a class. The second attempt cannot lose the same race, because
+   * by then the row is there and the upsert takes its update path.
+   */
+  const ensureSession = () =>
+    prisma.academicSession.upsert({
+      where: { instituteId_name: { instituteId: institute.id, name: toSession } },
+      create: { instituteId: institute.id, name: toSession, ...span, isCurrent: false },
+      update: {},
+    });
+  let destination;
+  try {
+    destination = await ensureSession();
+  } catch (e) {
+    if (e?.code !== "P2002") throw e;
+    destination = await ensureSession();
+  }
 
   /**
    * One transaction for the lot. A half-promoted class — some students in the
@@ -1758,6 +1882,17 @@ export const promoteStudents = asyncHandler(async (req, res) => {
       code = `${base}-${n}`;
     }
 
+    /**
+     * The same race, one level down: two promotions into a class the school
+     * has not made yet both read "no such class" and both create it.
+     *
+     * Not caught here. In PostgreSQL a failed statement aborts the whole
+     * transaction — every later command answers "current transaction is
+     * aborted" — so reading the class back on this same `tx` cannot work. I
+     * tried it and that is exactly what it did. The retry belongs around the
+     * transaction, where the second attempt's findFirst above sees the class
+     * the winner made and never reaches this line.
+     */
     return tx.academicClass.create({
       data: {
         instituteId: institute.id,
@@ -1770,26 +1905,87 @@ export const promoteStudents = asyncHandler(async (req, res) => {
   };
 
   let createdClass = null;
-  await prisma.$transaction(async (tx) => {
+  // How many the log actually took. With skipDuplicates this is less than
+  // the class size when somebody has already run this promotion, which is
+  // the difference the message below has to carry.
+  let recorded = 0;
+  const runPromotion = () => prisma.$transaction(async (tx) => {
+    /**
+     * The school is held for the length of the rollover.
+     *
+     * Reading who had already been moved and writing the move were two
+     * steps, so an admin who pressed Promote twice — because moving a class
+     * takes a moment and the button gave no sign of working — ran both at
+     * once. Both read an empty promotion log, both wrote one, and eight
+     * children ended with sixteen entries in the log this controller reads
+     * to decide who has already been dealt with. The second run also raced
+     * the class and session it creates, and lost with 409 "That name is
+     * already in use" — about a name the admin never typed.
+     *
+     * A rollover is rare, deliberate and heavy, and two of them at once is
+     * always a mistake, so serialising them per school costs nothing real.
+     * Other schools roll over in parallel as before.
+     */
+    await tx.$executeRaw`SELECT id FROM institutes WHERE id = ${institute.id} FOR UPDATE`;
+
+    /**
+     * Who is still to move, re-read now that nobody else can be writing.
+     *
+     * The same check ran before the lock, on purpose: it answers the
+     * ordinary "you already did this" in full, with the names, before any
+     * of this starts. This one exists only to catch the run that slipped in
+     * between, and it is the one that decides what gets written.
+     */
+    const already = studentIds?.length
+      ? []
+      : await tx.studentPromotion.findMany({
+          where: {
+            instituteId: institute.id,
+            toSession,
+            studentId: { in: students.map((s) => s.id) },
+          },
+          select: { studentId: true },
+        });
+    const settled = new Set(already.map((r) => r.studentId));
+    const toMove = students.filter((s) => !settled.has(s.id));
+    recorded = toMove.length;
+    if (!toMove.length) return;
+
     createdClass = await ensureDestinationClass(tx);
 
-    for (const s of students) {
-      await tx.studentPromotion.create({
-        data: {
-          studentId: s.id,
-          instituteId: institute.id,
-          fromSession,
-          toSession,
-          fromGrade: s.grade,
-          fromSection: s.section,
-          toGrade: outcome === "GRADUATED" ? null : toGrade,
-          toSection: outcome === "GRADUATED" ? null : toSection,
-          outcome,
-          notes: notes ?? null,
-          promotedById: req.user.id,
-        },
-      });
+    /**
+     * The log in one write rather than one per child in the loop below.
+     *
+     * No unique index stands behind this, deliberately. A school is meant to
+     * be able to correct a rollover — to go back and retain or graduate a
+     * child it had already promoted — and that correction is a second row
+     * for the same child and session. `@@unique([studentId, toSession])` was
+     * my first attempt here and it took that away; tests/promotion.test.js
+     * caught it, because retaining and graduating both stopped recording
+     * anything at all.
+     *
+     * What must not happen is the same run writing the log twice, and the
+     * lock above is what prevents that: the second run re-reads this log,
+     * finds the class already dealt with, and has nobody left to move.
+     */
+    const written = await tx.studentPromotion.createMany({
+      data: toMove.map((s) => ({
+        studentId: s.id,
+        instituteId: institute.id,
+        fromSession,
+        toSession,
+        fromGrade: s.grade,
+        fromSection: s.section,
+        toGrade: outcome === "GRADUATED" ? null : toGrade,
+        toSection: outcome === "GRADUATED" ? null : toSection,
+        outcome,
+        notes: notes ?? null,
+        promotedById: req.user.id,
+      })),
+    });
+    recorded = written.count;
 
+    for (const s of toMove) {
       await tx.student.update({
         where: { id: s.id },
         data:
@@ -1822,6 +2018,7 @@ export const promoteStudents = asyncHandler(async (req, res) => {
       }
     }
   });
+  await runPromotion();
 
   audit(req, {
     action: "student.promote",
@@ -1845,7 +2042,15 @@ export const promoteStudents = asyncHandler(async (req, res) => {
       curriculum: curriculum.map((c) => c.name),
       enrolmentsCreated: moves.length * curriculum.length,
     },
-    `${count(students.length,"student")} ${outcome === "RETAINED" ? `${verb} ${fromGrade} ${fromSection}` : verb} for ${toSession}.` +
+    /*
+      Counted from what the log actually took, not from the class size.
+      Pressing Promote twice used to answer "8 students moved" both times,
+      which reads as sixteen; the second run moved nobody, because they had
+      already been moved a moment earlier.
+    */
+    (recorded === 0 && students.length
+      ? `Those ${count(students.length,"student")} had already been ${outcome === "GRADUATED" ? "graduated" : "moved"} into ${toSession}. Nothing changed.`
+      : `${count(recorded,"student")} ${outcome === "RETAINED" ? `${verb} ${fromGrade} ${fromSection}` : verb} for ${toSession}.`) +
       (skipped.length ? ` ${count(skipped.length,"student")} already moved into ${toSession} and ${skipped.length === 1 ? "was" : "were"} left alone.` : "")
   );
 });

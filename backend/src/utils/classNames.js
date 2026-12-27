@@ -63,3 +63,82 @@ export const spellingProblem = (label, value, known) => {
     `second one`
   );
 };
+
+/**
+ * The same class, written the handful of ways a Pakistani school writes it.
+ *
+ * `loose` catches case and spacing, which is the near-miss within one habit.
+ * This catches the other kind: a roster that calls the same room "Grade 5" in
+ * one column, "Class 5" in another and plain "5" in a third. All three are
+ * ordinary in a register here, and any one of them used throughout is fine —
+ * it is the mixing that quietly makes three classes out of one.
+ *
+ * Only a leading word that means "year group" is dropped, and only when
+ * something follows it. "Nursery", "KG" and "Prep" are names in their own
+ * right and come back unchanged, so they can never be folded into each other.
+ */
+export const classFamily = (v) => {
+  if (!v) return "";
+  const base = loose(v).replace(/^(grades?|classes|class|standards?|std\.?)\s+(?=.)/, "");
+  // Leading zeroes are a spreadsheet's doing, not a different class.
+  return base.replace(/^0+(?=\d)/, "");
+};
+
+/**
+ * Every class the file spells more than one way, with each spelling's count.
+ *
+ * The existing near-miss check compares a row against the spellings the school
+ * already uses, which says nothing at all about the first file a school ever
+ * sends: an empty school has no spellings, so a roster mixing eight of them
+ * imported eight separate year groups and broke every register, rank and
+ * promotion that followed, silently. The file is itself a source of spellings,
+ * and a file that cannot agree with itself is the one case where neither the
+ * school's habit nor a guess can decide which spelling is the mistake.
+ *
+ * Returns `[{ spellings: [{ value, rows }], total }]`, busiest first, or an
+ * empty array when the file is consistent.
+ */
+export const spellingClashes = (values) => {
+  const byFamily = new Map();
+  for (const raw of values) {
+    const v = typeof raw === "string" ? raw.trim() : raw;
+    if (!v) continue;
+    const key = classFamily(v);
+    if (!key) continue;
+    const seen = byFamily.get(key) ?? new Map();
+    seen.set(v, (seen.get(v) ?? 0) + 1);
+    byFamily.set(key, seen);
+  }
+
+  return [...byFamily.values()]
+    .filter((seen) => seen.size > 1)
+    .map((seen) => {
+      const spellings = [...seen.entries()]
+        .map(([value, rows]) => ({ value, rows }))
+        .sort((a, b) => b.rows - a.rows || a.value.localeCompare(b.value));
+      return { spellings, total: spellings.reduce((n, s) => n + s.rows, 0) };
+    })
+    .sort((a, b) => b.total - a.total);
+};
+
+/**
+ * Naming a spelling whose difference cannot be seen.
+ *
+ * "Grade  5" and "Grade 5" differ by one space, and HTML collapses it — so the
+ * notice read `"Grade 5" on 2 rows ... and "Grade 5" on 1 row`, which is
+ * nonsense to whoever has to act on it. Trimming already handles a space at
+ * either end; this is the one that survives in the middle.
+ */
+const visible = (value) => (/\s{2,}/.test(value) ? `"${value}" (with a double space)` : `"${value}"`);
+
+/** The clash as a sentence an admin can act on. */
+export const describeClash = (label, { spellings }) => {
+  const list = spellings.map((s) => `${visible(s.value)} on ${s.rows} ${s.rows === 1 ? "row" : "rows"}`);
+  const last = list.pop();
+  return (
+    `${label} is written ${spellings.length} ways in this file — ` +
+    `${list.join(", ")} and ${last}. A class is matched on the exact text, so ` +
+    `this would make ${spellings.length} classes out of one. Pick one spelling ` +
+    `and send the file again.`
+  );
+};

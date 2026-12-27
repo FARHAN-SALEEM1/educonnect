@@ -38,6 +38,45 @@ import { databaseOf, findPgTool, libpqUrl } from "./lib/pg-tools.js";
 dotenv.config();
 
 const run = promisify(execFile);
+
+/**
+ * One statement against the maintenance database.
+ *
+ * `postgres` is the database every server has and the one thing it can never
+ * be is the scratch copy being dropped, so a DROP issued from here cannot
+ * pull the connection out from under itself. `$executeRawUnsafe` runs outside
+ * a transaction, which CREATE/DROP DATABASE require.
+ */
+const maintenance = async (sql) => {
+  const { PrismaClient } = await import("@prisma/client");
+  const admin = new URL(url);
+  admin.pathname = "/postgres";
+  admin.search = "";
+  const client = new PrismaClient({ datasources: { db: { url: admin.toString() } } });
+  try {
+    return await client.$executeRawUnsafe(sql);
+  } finally {
+    await client.$disconnect();
+  }
+};
+
+/** Whether a database of this name exists right now. */
+const databaseExists = async (name) => {
+  const { PrismaClient } = await import("@prisma/client");
+  const admin = new URL(url);
+  admin.pathname = "/postgres";
+  admin.search = "";
+  const client = new PrismaClient({ datasources: { db: { url: admin.toString() } } });
+  try {
+    const rows = await client.$queryRawUnsafe(
+      "SELECT datname FROM pg_database WHERE datname = $1",
+      name
+    );
+    return rows.length > 0;
+  } finally {
+    await client.$disconnect();
+  }
+};
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const BACKEND = path.resolve(HERE, "..");
 
@@ -60,8 +99,23 @@ if (!liveDb || scratchDb === liveDb) {
   process.exit(1);
 }
 
+/**
+ * Only the two tools that move data.
+ *
+ * Making and removing a database used to go through `createdb` and `dropdb`,
+ * and on this machine `dropdb.exe` will not launch at all — `spawn UNKNOWN`,
+ * three times out of three, while every other PostgreSQL binary in the same
+ * folder runs. A security product refusing a program called "dropdb" is the
+ * likely reason, and it is not a thing this script can fix or should depend
+ * on. It left a full copy of the school's data sitting on the server after a
+ * rehearsal that otherwise passed.
+ *
+ * `CREATE DATABASE` and `DROP DATABASE` are one statement each over the
+ * connection the script already has, so they no longer need a binary. The
+ * dump and the restore still do.
+ */
 const tools = {};
-for (const name of ["pg_dump", "pg_restore", "createdb", "dropdb"]) {
+for (const name of ["pg_dump", "pg_restore"]) {
   const found = findPgTool(name);
   if (!found) {
     bad(`${name} could not be found — install the PostgreSQL client tools.`);
@@ -105,18 +159,22 @@ const pg = (tool, args, extraEnv = {}) =>
      * that is the difference between a glance and an investigation, and an
      * incident is the only time anybody reads this.
      *
-     * UNKNOWN earns its own line. On Windows it is what a first-time
-     * executable launch looks like when something is holding it — it did
-     * not recur on any later run here — and the useful instruction is to
-     * run the drill again, not to go looking for a bug in the restore.
+     * UNKNOWN earns its own line. On Windows it means the program would not
+     * start at all, which is a thing about the machine rather than about the
+     * backup. It is not always a passing blip: `dropdb.exe` on this machine
+     * fails this way every single time while every other PostgreSQL binary
+     * beside it runs, which is why neither database is made or removed with
+     * one any more. If a dump or restore hits it, the drill has proved
+     * nothing either way — fix the launch, then run it again.
      */
     child.on("error", (e) =>
       reject(
         new Error(
           `${tool} could not be started (${tools[tool]}): ${e.code ?? e.message}` +
             (e.code === "UNKNOWN"
-              ? " — on Windows this is often a security tool holding a first-time launch." +
-                " The restore itself is untested either way, so run the drill again."
+              ? " — on Windows this means the program would not start, often a" +
+                " security tool refusing it. The restore is untested either way," +
+                " so clear the block and run the drill again."
               : "")
         )
       )
@@ -158,14 +216,34 @@ const cleanup = async () => {
     ok("rehearsal dump removed — take real ones with npm run db:backup");
   }
   if (!created) return;
+
+  /**
+   * The scratch copy holds every child's name, marks, attendance and fees.
+   * Leaving one behind is not untidiness — it is an unencrypted second copy
+   * of the whole school, and a monthly drill would leave twelve a year.
+   * So this does not merely ask for the drop, it checks it happened.
+   */
+  let why = null;
   try {
-    await pg("dropdb", ["--if-exists", scratchDb, "--host", new URL(url).hostname,
-      "--port", new URL(url).port || "5432", "--username", decodeURIComponent(new URL(url).username)],
-      { PGPASSWORD: decodeURIComponent(new URL(url).password) });
-    ok(`scratch database dropped (${scratchDb})`);
+    // FORCE closes any connection still open on it, which a failed restore
+    // can leave behind; without it the drop fails with "database is being
+    // accessed by other users" and the copy survives.
+    await maintenance(`DROP DATABASE IF EXISTS "${scratchDb}" WITH (FORCE)`);
   } catch (e) {
-    bad(`could not drop the scratch database ${scratchDb} — remove it by hand: ${e.message}`);
+    why = e.message.split("\n")[0];
   }
+
+  if (!(await databaseExists(scratchDb).catch(() => true))) {
+    ok(`scratch database dropped (${scratchDb})`);
+    return;
+  }
+
+  bad(`THE SCRATCH COPY IS STILL THERE — ${scratchDb}`);
+  if (why) line(`    ${why}`);
+  line();
+  line("    It holds a full copy of the school's data. Remove it:");
+  line();
+  line(`      psql -d postgres -c 'DROP DATABASE IF EXISTS "${scratchDb}" WITH (FORCE)'`);
 };
 
 const main = async () => {
@@ -189,14 +267,7 @@ const main = async () => {
 
   line();
   line("3. Scratch database");
-  const u = new URL(url);
-  const pgEnv = { PGPASSWORD: decodeURIComponent(u.password) };
-  const connArgs = [
-    "--host", u.hostname,
-    "--port", u.port || "5432",
-    "--username", decodeURIComponent(u.username),
-  ];
-  await pg("createdb", [...connArgs, scratchDb], pgEnv);
+  await maintenance(`CREATE DATABASE "${scratchDb}"`);
   created = true;
   ok(`created ${scratchDb}`);
 

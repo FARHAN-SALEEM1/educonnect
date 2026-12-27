@@ -6,6 +6,7 @@ import { useDb, fetchAll } from "./hooks/useDb.js";
 import { timeAgo, shortDay, toLegacyMessage, toLegacyUser } from "./adapters/legacy.js";
 import { downloadCsv, downloadJson, stamped } from "./utils/download.js";
 import { readImportSheet, IMPORT_COLUMNS, importTemplateRows } from "./utils/csv.js";
+import { describeClash, readDate, spellingClashes, tidyPhone } from "./utils/importTidy.js";
 import { identify } from "./sentry.js";
 import {
   emailError, phoneError, nameError, passwordError, positiveIntError,
@@ -206,6 +207,20 @@ const css=`
     .ec-print-card,.ec-print-card *{visibility:visible!important;}
     .ec-print-card{position:absolute!important;left:0;top:0;width:100%;border:none!important;
       border-radius:0!important;padding:0!important;box-shadow:none!important;}
+    /* A whole class at once: the sheet is what gets lifted to the top of the
+       page, and each card inside it flows, with a page break after all but the
+       last. Printing one card is unchanged — a lone .ec-print-card is still
+       positioned absolutely, because everything hidden around it still takes
+       up the space it was occupying. */
+    .ec-print-sheet,.ec-print-sheet *{visibility:visible!important;}
+    .ec-print-sheet{position:absolute!important;left:0;top:0;width:100%;
+      /* On screen the sheet is a scrolling box with a fixed height. On paper
+         that height is a guillotine: without this, printing eighty cards gave
+         the top of the first one and nothing else. */
+      max-height:none!important;overflow:visible!important;gap:0!important;}
+    .ec-print-sheet .ec-print-card{position:static!important;width:auto!important;
+      break-after:page;page-break-after:always;}
+    .ec-print-sheet .ec-print-card:last-child{break-after:auto;page-break-after:auto;}
     .ec-no-print{display:none!important;}
   }
   @media (max-width:520px){
@@ -2710,15 +2725,37 @@ const StudentImportModal=({onClose,onImported,seatsLeft=null,branches=[]})=>{
         if(seen.has(r.rollNo))problems.push(`roll number "${r.rollNo}" is duplicated in this file (also on line ${seen.get(r.rollNo)})`);
         else seen.set(r.rollNo,r.__line);
       }
-      if(r.dob&&Number.isNaN(new Date(r.dob).getTime()))problems.push("dob is not a valid date (use YYYY-MM-DD)");
+      /*
+        Read the file's own spelling of a date and a phone number first, the
+        same way the server does. Checking them raw meant a preview that
+        painted most of a real roster red — 0300-1234567 and 15/06/2014 are
+        how a register is written here — and nobody presses Import past that.
+      */
+      if(r.dob&&String(r.dob).trim()&&!readDate(r.dob).value){
+        problems.push(`dob "${String(r.dob).trim().slice(0,20)}" is not a date we can read — 15/06/2014, 15-Jun-2014 and 2014-06-15 all work`);
+      }
       const ge=emailError(r.guardianEmail,{required:false,label:"guardianEmail"});
       if(ge)problems.push(ge);
-      const ph=phoneError(r.phone,{required:false,label:"phone"});
+      const ph=phoneError(tidyPhone(r.phone).value,{required:false,label:"phone"});
       if(ph)problems.push(ph);
-      const gp=phoneError(r.guardianPhone,{required:false,label:"guardianPhone"});
+      const gp=phoneError(tidyPhone(r.guardianPhone).value,{required:false,label:"guardianPhone"});
       if(gp)problems.push(gp);
       return{line:r.__line,name:r.name||"(blank)",problems};
     }).filter(x=>x.problems.length);
+  },[sheet]);
+
+  /**
+   * One class spelled several ways — a problem with the file, not with a row.
+   *
+   * The server refuses this outright, so catching it here saves a round trip
+   * and, more to the point, says what to do while the file is still open.
+   */
+  const clashes=useMemo(()=>{
+    if(!sheet)return[];
+    return[
+      ...spellingClashes(sheet.records.map(r=>r.grade)).map(c=>describeClash("grade",c)),
+      ...spellingClashes(sheet.records.map(r=>r.section)).map(c=>describeClash("section",c)),
+    ];
   },[sheet]);
 
   const total=sheet?.records.length??0;
@@ -2728,7 +2765,7 @@ const StudentImportModal=({onClose,onImported,seatsLeft=null,branches=[]})=>{
     ? `The file is missing ${sheet.missing.length===1?"a required column":"required columns"}: ${sheet.missing.join(", ")}.`
     : "";
   const overSeats=seatsLeft!==null&&total>seatsLeft;
-  const canSend=Boolean(sheet)&&!headerProblem&&!busy&&(partial?goodCount>0:preflight.length===0);
+  const canSend=Boolean(sheet)&&!headerProblem&&!clashes.length&&!busy&&(partial?goodCount>0:preflight.length===0);
 
   const send=async()=>{
     setBusy(true);setServerErr("");setRowErrors(null);
@@ -2751,11 +2788,22 @@ const StudentImportModal=({onClose,onImported,seatsLeft=null,branches=[]})=>{
     <div style={{marginTop:12}}>
       <div style={{fontSize:12,fontWeight:700,color:T.danger,marginBottom:6}}>{title}</div>
       <div style={{maxHeight:180,overflowY:"auto",border:`1px solid ${T.danger}30`,borderRadius:10,background:`${T.danger}08`}}>
-        {items.map(e=>(
-          <div key={e.line} style={{padding:"8px 12px",borderBottom:`1px solid ${T.danger}18`,fontSize:12,lineHeight:1.6}}>
-            <span style={{fontWeight:700,color:T.ink}}>Line {e.line}</span>
-            <span style={{color:T.muted}}> — {e.name}</span>
-            <div style={{color:T.danger,marginTop:2}}>{e.problems.join(" · ")}</div>
+        {items.map((e,i)=>(
+          /*
+            Some problems are about the file rather than a row — one class
+            spelled several ways, for instance, which no single line is to
+            blame for. Those arrive without a line or a name, and heading them
+            "Line undefined — undefined" told the reader nothing while hiding
+            the sentence that actually says what to do.
+          */
+          <div key={e.line??`file-${i}`} style={{padding:"8px 12px",borderBottom:`1px solid ${T.danger}18`,fontSize:12,lineHeight:1.6}}>
+            {e.line!=null&&(
+              <>
+                <span style={{fontWeight:700,color:T.ink}}>Line {e.line}</span>
+                {e.name&&<span style={{color:T.muted}}> — {e.name}</span>}
+              </>
+            )}
+            <div style={{color:T.danger,marginTop:e.line!=null?2:0}}>{e.problems.join(" · ")}</div>
           </div>
         ))}
       </div>
@@ -2780,6 +2828,17 @@ const StudentImportModal=({onClose,onImported,seatsLeft=null,branches=[]})=>{
                 </div>
               ))}
             </div>
+            {/*
+              How the file was read, when it was not taken verbatim. A school's
+              export writes 0300-1234567 and 15/06/2014, and the import reads
+              both rather than refusing them — so it has to say so here, where
+              a head teacher can check the birthdays it had to interpret.
+            */}
+            {result.readAs&&(
+              <div style={{marginTop:12,paddingTop:12,borderTop:`1px solid ${T.success}30`,fontSize:12.5,lineHeight:1.65,color:T.muted}}>
+                {result.readAs}
+              </div>
+            )}
           </div>
           {result.errors?.length>0&&(
             <ErrorList items={result.errors} title={`${count(result.errors.length,"row")} ${result.errors.length===1?"was":"were"} skipped`}/>
@@ -2853,6 +2912,16 @@ const StudentImportModal=({onClose,onImported,seatsLeft=null,branches=[]})=>{
               </div>
 
               {headerProblem&&<div style={{background:`${T.danger}12`,color:T.danger,borderRadius:10,padding:"10px 14px",fontSize:13,marginBottom:12,border:`1px solid ${T.danger}30`}}>{headerProblem}</div>}
+              {/*
+                One class written several ways. Shown whole rather than as a
+                count, because the sentence names each spelling and how many
+                rows carry it — which is what turns this into one find-and-
+                replace rather than a hunt. It also disables Import, so leaving
+                it unsaid would be a button that refuses without a reason.
+              */}
+              {clashes.map((message,i)=>(
+                <div key={i} style={{background:`${T.danger}12`,color:T.danger,borderRadius:10,padding:"10px 14px",fontSize:12.5,lineHeight:1.65,marginBottom:12,border:`1px solid ${T.danger}30`}}>{message}</div>
+              ))}
               {sheet.unknown.length>0&&<div style={{background:`${T.warning}12`,color:T.warning,borderRadius:10,padding:"10px 14px",fontSize:12,marginBottom:12,border:`1px solid ${T.warning}30`}}>Ignored column{sheet.unknown.length===1?"":"s"}: {sheet.unknown.join(", ")} — these are not imported.</div>}
               {overSeats&&<div style={{background:`${T.warning}12`,color:T.warning,borderRadius:10,padding:"10px 14px",fontSize:12,marginBottom:12,border:`1px solid ${T.warning}30`}}>This file has {count(total,"row")} but the plan has {seatsLeft} seat{seatsLeft===1?"":"s"} left. The server will refuse the import.</div>}
 
@@ -3728,28 +3797,16 @@ const GenerateInvoicesModal=({period,label,defaultFee,onClose,onDone})=>{
 };
 
 
-const ReportCardModal=({studentId,onClose})=>{
-  const[data,setData]=useState(null);
-  const[err,setErr]=useState("");
-  /** Which term the card covers. Empty means the whole year. */
-  const[term,setTerm]=useState("");
-  /**
-   * Which academic year the card covers. Empty means the one the school is
-   * running; a past year is reached by name. The list comes from the card
-   * itself, so it can only ever offer years the school actually has.
-   */
-  const[session,setSession]=useState("");
-  const[sessions,setSessions]=useState([]);
-
-  useEffect(()=>{
-    let cancelled=false;
-    setData(null);setErr("");
-    api.students.report(studentId,{term:term||undefined,session:session||undefined})
-      .then(r=>{if(!cancelled)setData(r);})
-      .catch(e=>{if(!cancelled)setErr(e.message||"Could not build the result card.");});
-    return()=>{cancelled=true;};
-  },[studentId,term,session]);
-
+/**
+ * The printed card itself, with nothing of the screen around it.
+ *
+ * Split out of `ReportCardModal` so a whole class can be laid out at once. A
+ * school issues these in one go at the end of term — eighty of them — and
+ * opening a child, printing, closing, opening the next is not a thing anybody
+ * does eighty times. Everything here comes from `data` alone, so the same
+ * markup serves one card and three hundred.
+ */
+const ReportCardBody=({data})=>{
   const money=(n)=>`Rs. ${Number(n||0).toLocaleString("en-PK")}`;
   /**
    * Dates on this document are days, not moments — a date of birth most of
@@ -3785,36 +3842,8 @@ const ReportCardModal=({studentId,onClose})=>{
   const outstanding=fees.filter(f=>f.status!=="PAID"&&f.status!=="WAIVED")
     .reduce((sum,f)=>sum+Number(f.amount||0)+Number(f.lateFee||0)-Number(f.discount||0)-Number(f.paidAmount||0),0);
 
-  return(
-    <Modal title="Result Card" onClose={onClose} width={780}>
-      {/* A card is about one academic year and one term within it. The years
-          offered are the ones this student actually has — the server sends its
-          own list, so the picker can never ask for a card that does not exist. */}
-      <div className="ec-no-print" style={{display:"flex",alignItems:"center",gap:10,marginBottom:14,flexWrap:"wrap"}}>
-        {(data?.sessions?.length??0)>1&&(
-          <>
-            <span style={{fontSize:12,color:T.muted,fontWeight:600}}>Session</span>
-            <div style={{minWidth:150}}>
-              <Sel
-                options={(data?.sessions??[]).map(s=>({
-                  v:s.name,
-                  l:s.isCurrent?`${s.name} — current`:s.name,
-                }))}
-                value={session||data?.session?.name||""}
-                onChange={e=>setSession(e.target.value)}/>
-            </div>
-          </>
-        )}
-        <span style={{fontSize:12,color:T.muted,fontWeight:600}}>Reporting period</span>
-        <div style={{minWidth:170}}>
-          <Sel options={termOptions(data?.terms)} value={term} onChange={e=>setTerm(e.target.value)}/>
-        </div>
-      </div>
-      {err&&<div style={{background:`${T.danger}12`,color:T.danger,borderRadius:10,padding:"10px 14px",fontSize:13,marginBottom:12,border:`1px solid ${T.danger}30`}}>{err}</div>}
-      {!data&&!err&&<div style={{padding:"40px",textAlign:"center",color:T.muted,fontSize:13}}>Building the result card…</div>}
 
-      {data&&(
-        <>
+  return(
           <div className="ec-print-card" style={{border:`1px solid ${T.border}`,borderRadius:12,padding:"22px",background:T.card}}>
             {/* school header */}
             <div style={{textAlign:"center",borderBottom:`2px solid ${T.forest}`,paddingBottom:12,marginBottom:16}}>
@@ -4017,6 +4046,63 @@ const ReportCardModal=({studentId,onClose})=>{
               <span>Class Teacher / Principal ____________________</span>
             </div>
           </div>
+  );
+};
+
+
+const ReportCardModal=({studentId,onClose})=>{
+  const[data,setData]=useState(null);
+  const[err,setErr]=useState("");
+  /** Which term the card covers. Empty means the whole year. */
+  const[term,setTerm]=useState("");
+  /**
+   * Which academic year the card covers. Empty means the one the school is
+   * running; a past year is reached by name. The list comes from the card
+   * itself, so it can only ever offer years the school actually has.
+   */
+  const[session,setSession]=useState("");
+  const[sessions,setSessions]=useState([]);
+
+  useEffect(()=>{
+    let cancelled=false;
+    setData(null);setErr("");
+    api.students.report(studentId,{term:term||undefined,session:session||undefined})
+      .then(r=>{if(!cancelled)setData(r);})
+      .catch(e=>{if(!cancelled)setErr(e.message||"Could not build the result card.");});
+    return()=>{cancelled=true;};
+  },[studentId,term,session]);
+
+  return(
+    <Modal title="Result Card" onClose={onClose} width={780}>
+      {/* A card is about one academic year and one term within it. The years
+          offered are the ones this student actually has — the server sends its
+          own list, so the picker can never ask for a card that does not exist. */}
+      <div className="ec-no-print" style={{display:"flex",alignItems:"center",gap:10,marginBottom:14,flexWrap:"wrap"}}>
+        {(data?.sessions?.length??0)>1&&(
+          <>
+            <span style={{fontSize:12,color:T.muted,fontWeight:600}}>Session</span>
+            <div style={{minWidth:150}}>
+              <Sel
+                options={(data?.sessions??[]).map(s=>({
+                  v:s.name,
+                  l:s.isCurrent?`${s.name} — current`:s.name,
+                }))}
+                value={session||data?.session?.name||""}
+                onChange={e=>setSession(e.target.value)}/>
+            </div>
+          </>
+        )}
+        <span style={{fontSize:12,color:T.muted,fontWeight:600}}>Reporting period</span>
+        <div style={{minWidth:170}}>
+          <Sel options={termOptions(data?.terms)} value={term} onChange={e=>setTerm(e.target.value)}/>
+        </div>
+      </div>
+      {err&&<div style={{background:`${T.danger}12`,color:T.danger,borderRadius:10,padding:"10px 14px",fontSize:13,marginBottom:12,border:`1px solid ${T.danger}30`}}>{err}</div>}
+      {!data&&!err&&<div style={{padding:"40px",textAlign:"center",color:T.muted,fontSize:13}}>Building the result card…</div>}
+
+      {data&&(
+        <>
+          <ReportCardBody data={data}/>
 
           <div style={{display:"flex",gap:10,marginTop:16}} className="ec-no-print">
             <Btn onClick={onClose} out color={T.muted} style={{flex:1,padding:"11px"}}>Close</Btn>
@@ -5451,6 +5537,205 @@ const SlotModal=({slot,classes,subjects,teachers,onClose,onSaved})=>{
   );
 };
 
+/**
+ * Every card in a class, in one go.
+ *
+ * The end of term is the one day a school *must* produce these, and it
+ * produces them by the roomful. Until now the only way was to open a child,
+ * print, close, open the next — which is fine for the seven children in a
+ * demo and is not a thing anyone does eighty times.
+ *
+ * There is no new endpoint. Each card is the same `GET /students/:id/report`
+ * the single card uses, so the figures on a printed sheet are the figures on
+ * the screen by construction, rather than by a second implementation that
+ * would drift.
+ *
+ * Fetched a few at a time. Eighty requests one after another is twenty
+ * seconds of nothing happening; eighty at once is a thundering herd at the
+ * one endpoint that reads a whole cohort to work out a rank. Six keeps it
+ * near four seconds without the school's own server becoming the problem.
+ */
+/**
+ * The classes a card could be printed for, in the order a register lists them.
+ *
+ * Numeric collation, because "Grade 10" sorts before "Grade 2" otherwise and
+ * the picker reads as though the school cannot count. Only active children:
+ * a graduated or transferred child has a card already and is not in the pile
+ * being printed today.
+ */
+export const classRollup=(students)=>{
+  const seen=new Map();
+  for(const s of students??[]){
+    if(s.status!=="active")continue;
+    const key=`${s.grade??""}|${s.section??""}`;
+    seen.set(key,(seen.get(key)??0)+1);
+  }
+  return[...seen.entries()]
+    .map(([key,n])=>{const[grade,section]=key.split("|");return{key,grade,section,n};})
+    .sort((a,b)=>a.grade.localeCompare(b.grade,undefined,{numeric:true})
+      ||a.section.localeCompare(b.section,undefined,{numeric:true}));
+};
+
+/**
+ * One class's children, in the order the pile should come out: by roll number,
+ * numerically, falling back to the name where a roll number is missing or two
+ * children share one.
+ */
+export const classRoll=(students,key)=>{
+  if(!key)return[];
+  const[grade,section]=key.split("|");
+  return(students??[])
+    .filter(s=>s.status==="active"&&(s.grade??"")===grade&&(s.section??"")===section)
+    .sort((a,b)=>String(a.rollNo??"").localeCompare(String(b.rollNo??""),undefined,{numeric:true})
+      ||String(a.name??"").localeCompare(String(b.name??"")));
+};
+
+const ClassResultCardsModal=({db,onClose})=>{
+  const classes=useMemo(()=>classRollup(db.students),[db.students]);
+
+  const[picked,setPicked]=useState(classes[0]?.key??"");
+  const[term,setTerm]=useState("");
+  const[terms,setTerms]=useState([]);
+  const[cards,setCards]=useState(null);
+  const[failed,setFailed]=useState([]);
+  const[done,setDone]=useState(0);
+  const[busy,setBusy]=useState(false);
+  const[err,setErr]=useState("");
+  /**
+   * Set once this dialog is really gone, so a batch in flight stops writing to
+   * state nobody is looking at.
+   *
+   * Reset on mount as well, which is not ceremony: StrictMode runs an effect
+   * mount → unmount → mount in development, so a cleanup-only version latched
+   * this to true before the first click and every build sat at "Building 0 of
+   * 2" forever.
+   */
+  const stop=useRef(false);
+  useEffect(()=>{stop.current=false;return()=>{stop.current=true;};},[]);
+
+  const roll=useMemo(()=>classRoll(db.students,picked),[db.students,picked]);
+
+  /**
+   * The terms on offer come from a card rather than a constant, because they
+   * are the school's own. One child's card is enough to learn them, and it is
+   * the cheapest way to ask.
+   */
+  useEffect(()=>{
+    let cancelled=false;
+    if(!roll.length){setTerms([]);return;}
+    api.students.report(roll[0].id)
+      .then(r=>{if(!cancelled)setTerms(r?.terms??[]);})
+      .catch(()=>{if(!cancelled)setTerms([]);});
+    return()=>{cancelled=true;};
+  },[roll]);
+
+  const build=async()=>{
+    setBusy(true);setErr("");setCards(null);setFailed([]);setDone(0);
+    const out=new Array(roll.length).fill(null);
+    const bad=[];
+    let next=0;
+    const worker=async()=>{
+      while(next<roll.length&&!stop.current){
+        const i=next;next+=1;
+        const child=roll[i];
+        try{
+          out[i]=await api.students.report(child.id,{term:term||undefined});
+        }catch(e){
+          bad.push({name:child.name,why:e.message||"could not be built"});
+        }
+        if(!stop.current)setDone(d=>d+1);
+      }
+    };
+    try{
+      await Promise.all(Array.from({length:Math.min(6,roll.length)},worker));
+      if(stop.current)return;
+      const got=out.filter(Boolean);
+      if(!got.length)throw new Error("None of these cards could be built.");
+      setCards(got);setFailed(bad);
+    }catch(e){
+      setErr(e.message||"Could not build the cards.");
+    }finally{
+      if(!stop.current)setBusy(false);
+    }
+  };
+
+  const chosen=classes.find(c=>c.key===picked);
+
+  return(
+    <Modal title="Result Cards for a Class" onClose={onClose} width={820}>
+      {!cards&&(
+        <div className="ec-no-print">
+          {!classes.length&&(
+            <div style={{padding:"30px 0",textAlign:"center",color:T.muted,fontSize:13}}>
+              No active students yet, so there are no cards to print.
+            </div>
+          )}
+          {classes.length>0&&(
+            <>
+              <div style={{display:"flex",gap:12,flexWrap:"wrap",alignItems:"flex-end",marginBottom:14}}>
+                <div style={{flex:"1 1 220px"}}>
+                  <div style={{fontSize:12,color:T.muted,fontWeight:600,marginBottom:6}}>Class</div>
+                  <Sel
+                    options={classes.map(c=>({v:c.key,l:`${c.grade} ${c.section} — ${c.n} ${c.n===1?"student":"students"}`}))}
+                    value={picked} onChange={e=>setPicked(e.target.value)}/>
+                </div>
+                <div style={{flex:"1 1 200px"}}>
+                  <div style={{fontSize:12,color:T.muted,fontWeight:600,marginBottom:6}}>Reporting period</div>
+                  <Sel options={termOptions(terms)} value={term} onChange={e=>setTerm(e.target.value)}/>
+                </div>
+              </div>
+              <p style={{fontSize:13,lineHeight:1.7,color:T.muted,margin:"0 0 16px"}}>
+                {chosen
+                  ?`This will build ${chosen.n} ${chosen.n===1?"card":"cards"} for ${chosen.grade} ${chosen.section}, then print them one to a page.`
+                  :"Pick a class to begin."}
+              </p>
+              {busy&&(
+                <div style={{background:T.paper,borderRadius:10,padding:"12px 14px",fontSize:13,color:T.muted,marginBottom:12}}>
+                  Building {done} of {roll.length}…
+                </div>
+              )}
+              {err&&<div style={{background:`${T.danger}12`,color:T.danger,borderRadius:10,padding:"10px 14px",fontSize:13,marginBottom:12,border:`1px solid ${T.danger}30`}}>{err}</div>}
+              <div style={{display:"flex",gap:10}}>
+                <Btn out color={T.muted} onClick={onClose} style={{flex:1,padding:"11px"}}>Cancel</Btn>
+                <Btn onClick={build} disabled={busy||!roll.length} style={{flex:2,padding:"11px"}}>
+                  {busy?`Building ${done} of ${roll.length}…`:`Build ${roll.length} ${roll.length===1?"card":"cards"}`}
+                </Btn>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {cards&&(
+        <>
+          <div className="ec-no-print" style={{marginBottom:14}}>
+            <div style={{background:`${T.success}12`,border:`1px solid ${T.success}30`,borderRadius:10,padding:"12px 14px",fontSize:13,color:T.ink}}>
+              {cards.length} {cards.length===1?"card is":"cards are"} ready — one to a page.
+              {failed.length>0&&(
+                <div style={{color:T.danger,marginTop:6,fontSize:12.5,lineHeight:1.6}}>
+                  {/* Named rather than counted: a school has to know which child
+                      is missing from the pile, not how many. */}
+                  Could not build {failed.length===1?"a card":"cards"} for {failed.map(f=>f.name).join(", ")}.
+                </div>
+              )}
+            </div>
+            <div style={{display:"flex",gap:10,marginTop:12}}>
+              <Btn out color={T.muted} onClick={onClose} style={{flex:1,padding:"11px"}}>Close</Btn>
+              <Btn onClick={()=>window.print()} style={{flex:2,padding:"11px"}}>Print / Save as PDF</Btn>
+            </div>
+          </div>
+          {/* The sheet is what print lifts to the page; each card inside it
+              breaks to its own. See the @media print block. */}
+          <div className="ec-print-sheet" style={{display:"flex",flexDirection:"column",gap:18,maxHeight:460,overflowY:"auto"}}>
+            {cards.map((c,i)=><ReportCardBody key={c.student?.id??i} data={c}/>)}
+          </div>
+        </>
+      )}
+    </Modal>
+  );
+};
+
+
 const ADMIN_TABS=["dashboard","students","teachers","parents","classes","timetable","attendance","fees","messages","notices","reports","billing","settings"];
 
 /**
@@ -5820,7 +6105,13 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
   const[bin,setBin]=useState(null);
   /** Student id whose result card is open, or null. */
   const[reportCard,setReportCard]=useState(null);
-  useCloseOnTab(tab,setModal,setReportCard,setBin);
+  /**
+   * The whole-class card sheet. Kept here and not inside ReportsTab, which is
+   * declared inside this component and so is a new component on every render
+   * of it — state put there does not survive the next one.
+   */
+  const[classCards,setClassCards]=useState(false);
+  useCloseOnTab(tab,setModal,setReportCard,setBin,setClassCards);
   const[noticeBusy,setNoticeBusy]=useState("");
 
   /**
@@ -5991,6 +6282,7 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
     });
 
     const CARDS=[
+      ["▤","Result Cards for a Class","Every child's printed card for one class, one to a page — the end-of-term job.",T.forest,"cards",()=>setClassCards(true),"Open"],
       ["◈","Academic Report","Every student's subject average and attendance in one sheet.",T.purple,"academic",academic],
       ["◷","Attendance Report","Attendance rate per student, sorted lowest first so absentees surface.",T.blue,"attendance",attendance],
       ["◑","Fee Collection Report","Every invoice with status, due date, payment date and method.",T.success,"fees",feeReport],
@@ -6006,7 +6298,7 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
         {err&&<div style={{background:`${T.danger}12`,color:T.danger,borderRadius:10,padding:"11px 15px",fontSize:13,marginBottom:14,border:`1px solid ${T.danger}30`}}>{err}</div>}
         {note&&<div style={{background:`${T.success}12`,color:T.success,borderRadius:10,padding:"11px 15px",fontSize:13,marginBottom:14,border:`1px solid ${T.success}30`}}>✓ {note}</div>}
         <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:16}}>
-          {CARDS.map(([ic,t,d,c,key,fn])=>(
+          {CARDS.map(([ic,t,d,c,key,fn,label])=>(
             <Crd key={t} style={{padding:"26px",transition:"transform .2s,box-shadow .2s"}}
               onMouseEnter={e=>{e.currentTarget.style.transform="translateY(-3px)";e.currentTarget.style.boxShadow="0 12px 36px rgba(0,0,0,.1)";}}
               onMouseLeave={e=>{e.currentTarget.style.transform="";e.currentTarget.style.boxShadow="";}}>
@@ -6014,7 +6306,7 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
               <div style={{fontFamily:"Georgia,serif",fontSize:16,fontWeight:700,color:T.ink,marginBottom:8}}>{t}</div>
               <p style={{fontSize:13,color:T.muted,lineHeight:1.65,marginBottom:16}}>{d}</p>
               <Btn out color={c} onClick={fn} disabled={busy===key} style={{padding:"8px 18px",fontSize:12}}>
-                {busy===key?"Building…":key==="custom"?"Download JSON":"Download CSV"}
+                {busy===key?"Building…":label??(key==="custom"?"Download JSON":"Download CSV")}
               </Btn>
             </Crd>
           ))}
@@ -8051,6 +8343,7 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
       )}
       {modal&&["Student","Teacher","Parent"].includes(modal)&&<UserModal type={modal}/>}
       {reportCard&&<ReportCardModal studentId={reportCard} onClose={()=>setReportCard(null)}/>}
+      {classCards&&<ClassResultCardsModal db={db} onClose={()=>setClassCards(false)}/>}
       {bin&&(
         <RecycleBinModal
           initialKind={bin}
@@ -8168,6 +8461,132 @@ const EditProfileCard=({user,onUser,email,phoneFallback,note,setNote,t})=>{
       {note&&<div style={{background:`${T.success}12`,color:T.success,borderRadius:10,padding:"10px 14px",fontSize:13,marginBottom:12,border:`1px solid ${T.success}30`}}>✓ {note}</div>}
       <Btn full onClick={save} disabled={saving||!f.name.trim()||Boolean(vName||vPhone)} style={{padding:"11px",marginTop:4}}>{saving?t("Saving…"):t("Update Profile")}</Btn>
     </Crd>
+  );
+};
+
+/**
+ * The dialog that enters a whole class's marks.
+ *
+ * Declared out here, at module scope, and not inside TeacherPortal. Inside,
+ * every render of the portal gave it a new function identity, so React threw
+ * the mounted copy away and built a fresh one — losing the half-filled form
+ * with it. That made the note below impossible: writing the note re-rendered
+ * the portal, which blanked the very form the teacher was reading it over.
+ */
+const AssessmentModal=({subjects,terms,onClose})=>{
+  const[f,setF]=useState({
+    subjectId:subjects[0]?.id??"",
+    title:"",type:"QUIZ",term:"",total:"20",
+    takenOn:todayISO(),
+  });
+  const s=(k,v)=>setF(x=>({...x,[k]:v}));
+  const[roster,setRoster]=useState([]);
+  const[marks,setMarks]=useState({});
+  const[loadingRoster,setLoadingRoster]=useState(false);
+  const[saving,setSaving]=useState(false);
+  const[err,setErr]=useState("");
+
+  // Pull the class list whenever the chosen subject changes.
+  useEffect(()=>{
+    if(!f.subjectId){setRoster([]);return;}
+    let cancelled=false;
+    setLoadingRoster(true);
+    api.subjects.get(f.subjectId)
+      .then(sub=>{if(!cancelled){setRoster(sub.enrollments??[]);setMarks({});}})
+      .catch(e=>{if(!cancelled)setErr(e.message);})
+      .finally(()=>{if(!cancelled)setLoadingRoster(false);});
+    return()=>{cancelled=true;};
+  },[f.subjectId]);
+
+  /**
+   * What the API said, when it said something worth stopping for.
+   *
+   * A sheet entered twice corrects the register rather than doubling it, and
+   * this dialog used to close on silence either way — so a teacher who had
+   * already entered this sheet saw no difference at all between the two
+   * attempts, and no reason to doubt the second had simply been added on top
+   * of the first. Nothing on the screen distinguished them.
+   */
+  const[note,setNote]=useState("");
+
+  const save=async()=>{
+    const results=roster
+      .filter(r=>marks[r.student.id]!==undefined&&marks[r.student.id]!=="")
+      .map(r=>({studentId:r.student.id,obtained:Number(marks[r.student.id])}));
+
+    if(!results.length){setErr("Enter a mark for at least one student.");return;}
+
+    setSaving(true);setErr("");
+    try{
+      const r=await api.assessments.bulkCreate({
+        subjectId:f.subjectId,
+        title:f.title,
+        type:f.type,
+        // Left blank the mark belongs to no term, which is honest: it then
+        // appears on the full-year card only.
+        ...(f.term&&{term:f.term}),
+        total:Number(f.total),
+        takenOn:f.takenOn,
+        results,
+      });
+      // Stay open when something was replaced, so the teacher reads it.
+      if(r?.updated>0)setNote(r.__message??`${f.title} replaced the marks already recorded for this term.`);
+      else onClose();
+    }catch(e){
+      setErr(e.errors?.[0]?.message||e.message||"Could not save the assessment.");
+    }finally{
+      setSaving(false);
+    }
+  };
+
+  return(
+    <Modal title="Add New Assessment" onClose={onClose} width={520}>
+      <Inp label="Assessment Title*" value={f.title} onChange={e=>s("title",e.target.value)} placeholder="e.g. Quiz 3 / Test 2 / Project"/>
+      <Sel label="Subject*" options={subjects.map(x=>({v:x.id,l:`${x.name}${x.grade?` — ${x.grade}`:""}`}))} value={f.subjectId} onChange={e=>s("subjectId",e.target.value)}/>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
+        <Sel label="Type" options={["QUIZ","TEST","ASSIGNMENT","PROJECT","LAB","EXAM"]} value={f.type} onChange={e=>s("type",e.target.value)}/>
+        <Sel label="Term" options={[{v:"",l:"No term"},...terms.map(t=>({v:t.name,l:t.name}))]} value={f.term} onChange={e=>s("term",e.target.value)}/>
+      </div>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
+        <Inp label="Date" value={f.takenOn} onChange={e=>s("takenOn",e.target.value)} type="date" max={todayISO()}/>
+        <Inp label="Total Marks*" value={f.total} onChange={e=>s("total",e.target.value)} type="number"/>
+      </div>
+
+      <div style={{fontSize:11,fontWeight:700,color:T.muted,marginBottom:6,textTransform:"uppercase",letterSpacing:".6px"}}>
+        Marks {roster.length>0&&`(${count(roster.length,"student")})`}
+      </div>
+      <div style={{maxHeight:220,overflowY:"auto",border:`1.5px solid ${T.border}`,borderRadius:10,padding:"6px",marginBottom:14,background:T.paper}}>
+        {loadingRoster&&<div style={{padding:"12px",fontSize:13,color:T.muted}}>Loading class list…</div>}
+        {/* Enrolling is the office's to do, not a teacher's — the endpoint
+            is admin-only — so the dead end now names who can clear it and
+            where, instead of leaving a teacher staring at an empty list. */}
+        {!loadingRoster&&!roster.length&&<div style={{padding:"12px",fontSize:13,color:T.muted,lineHeight:1.7}}>
+          No students are enrolled in this subject yet, so there is no one to mark.
+          <br/>Ask the office to open <b>Classes</b> and enrol the class into its subjects.
+        </div>}
+        {roster.map(r=>(
+          <div key={r.id} style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,padding:"6px 8px"}}>
+            <div style={{fontSize:13,color:T.ink}}>
+              {r.student.name}
+              <span style={{color:T.muted,fontSize:11,marginLeft:6}}>{r.student.rollNo}</span>
+            </div>
+            <input
+              type="number" min="0" max={f.total} placeholder="—"
+              value={marks[r.student.id]??""}
+              onChange={e=>setMarks(m=>({...m,[r.student.id]:e.target.value}))}
+              style={{width:76,padding:"6px 10px",borderRadius:8,border:`1.5px solid ${T.border}`,fontSize:13,color:T.ink,background:T.card,outline:"none",textAlign:"right"}}
+            />
+          </div>
+        ))}
+      </div>
+
+      {err&&<div style={{background:`${T.danger}12`,color:T.danger,borderRadius:10,padding:"10px 14px",fontSize:13,marginBottom:12,border:`1px solid ${T.danger}30`}}>{err}</div>}
+      {note&&<div style={{background:`${T.success}12`,color:T.ink,borderRadius:10,padding:"10px 14px",fontSize:13,lineHeight:1.6,marginBottom:12,border:`1px solid ${T.success}30`}}>{note}</div>}
+      <div style={{display:"flex",gap:10,marginTop:8}}>
+        <Btn onClick={onClose} out color={T.muted} style={{flex:1,padding:"11px"}}>{note?"Done":"Cancel"}</Btn>
+        <Btn onClick={save} style={{flex:2,padding:"11px"}} disabled={!f.title||!f.subjectId||!f.total||saving}>{saving?"Saving…":"Create Assessment"}</Btn>
+      </div>
+    </Modal>
   );
 };
 
@@ -8373,14 +8792,24 @@ const TeacherPortal=({user,db,onLogout,onReload,onUser})=>{
 
     setQuickBusy(sub.enrollmentId);setQuickMsg(null);
     try{
-      await api.assessments.create({
+      const r=await api.assessments.create({
         studentId:student.id, subjectId:sub.id,
         title:quickTitle.trim(), type:"TEST",
         obtained, total,
         ...(quickTerm&&{term:quickTerm}),
       });
       const pct=Math.round((obtained/total)*1000)/10;
-      setQuickMsg({bad:false,text:`${student.name} — ${quickTitle.trim()}: ${obtained}/${total} (${pct}%) recorded.`});
+      /*
+        Entering the same paper again replaces it rather than adding a second,
+        and the API says so. This screen wrote its own "recorded." over the
+        top, so a teacher correcting a mark was told the same thing as a
+        teacher entering one for the first time — which is how marks counted
+        twice went unnoticed in the first place. The local wording carries the
+        percentage, which is worth keeping, so the two are said together.
+      */
+      const replaced=/updated/i.test(r?.__message??"");
+      setQuickMsg({bad:false,text:
+        `${student.name} — ${quickTitle.trim()}: ${obtained}/${total} (${pct}%) ${replaced?"— this replaced the mark already recorded for this term.":"recorded."}`});
       setQuickScores(v=>{const{[sub.enrollmentId]:_,...rest}=v;return rest;});
       onReload?.();
     }catch(e){
@@ -8556,110 +8985,6 @@ const TeacherPortal=({user,db,onLogout,onReload,onUser})=>{
   };
 
   /** Marks entry: pick a subject, then type a mark for each enrolled student. */
-  const AssessmentModal=()=>{
-    const[f,setF]=useState({
-      subjectId:mySubjects[0]?.id??"",
-      title:"",type:"QUIZ",term:"",total:"20",
-      takenOn:todayISO(),
-    });
-    const s=(k,v)=>setF(x=>({...x,[k]:v}));
-    const[roster,setRoster]=useState([]);
-    const[marks,setMarks]=useState({});
-    const[loadingRoster,setLoadingRoster]=useState(false);
-    const[saving,setSaving]=useState(false);
-    const[err,setErr]=useState("");
-
-    // Pull the class list whenever the chosen subject changes.
-    useEffect(()=>{
-      if(!f.subjectId){setRoster([]);return;}
-      let cancelled=false;
-      setLoadingRoster(true);
-      api.subjects.get(f.subjectId)
-        .then(sub=>{if(!cancelled){setRoster(sub.enrollments??[]);setMarks({});}})
-        .catch(e=>{if(!cancelled)setErr(e.message);})
-        .finally(()=>{if(!cancelled)setLoadingRoster(false);});
-      return()=>{cancelled=true;};
-    },[f.subjectId]);
-
-    const save=async()=>{
-      const results=roster
-        .filter(r=>marks[r.student.id]!==undefined&&marks[r.student.id]!=="")
-        .map(r=>({studentId:r.student.id,obtained:Number(marks[r.student.id])}));
-
-      if(!results.length){setErr("Enter a mark for at least one student.");return;}
-
-      setSaving(true);setErr("");
-      try{
-        await api.assessments.bulkCreate({
-          subjectId:f.subjectId,
-          title:f.title,
-          type:f.type,
-          // Left blank the mark belongs to no term, which is honest: it then
-          // appears on the full-year card only.
-          ...(f.term&&{term:f.term}),
-          total:Number(f.total),
-          takenOn:f.takenOn,
-          results,
-        });
-        setModal(null);
-        onReload?.();
-      }catch(e){
-        setErr(e.errors?.[0]?.message||e.message||"Could not save the assessment.");
-      }finally{
-        setSaving(false);
-      }
-    };
-
-    return(
-      <Modal title="Add New Assessment" onClose={()=>setModal(null)} width={520}>
-        <Inp label="Assessment Title*" value={f.title} onChange={e=>s("title",e.target.value)} placeholder="e.g. Quiz 3 / Test 2 / Project"/>
-        <Sel label="Subject*" options={mySubjects.map(x=>({v:x.id,l:`${x.name}${x.grade?` — ${x.grade}`:""}`}))} value={f.subjectId} onChange={e=>s("subjectId",e.target.value)}/>
-        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
-          <Sel label="Type" options={["QUIZ","TEST","ASSIGNMENT","PROJECT","LAB","EXAM"]} value={f.type} onChange={e=>s("type",e.target.value)}/>
-          <Sel label="Term" options={[{v:"",l:"No term"},...sessionTerms.map(t=>({v:t.name,l:t.name}))]} value={f.term} onChange={e=>s("term",e.target.value)}/>
-        </div>
-        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
-          <Inp label="Date" value={f.takenOn} onChange={e=>s("takenOn",e.target.value)} type="date" max={todayISO()}/>
-          <Inp label="Total Marks*" value={f.total} onChange={e=>s("total",e.target.value)} type="number"/>
-        </div>
-
-        <div style={{fontSize:11,fontWeight:700,color:T.muted,marginBottom:6,textTransform:"uppercase",letterSpacing:".6px"}}>
-          Marks {roster.length>0&&`(${count(roster.length,"student")})`}
-        </div>
-        <div style={{maxHeight:220,overflowY:"auto",border:`1.5px solid ${T.border}`,borderRadius:10,padding:"6px",marginBottom:14,background:T.paper}}>
-          {loadingRoster&&<div style={{padding:"12px",fontSize:13,color:T.muted}}>Loading class list…</div>}
-          {/* Enrolling is the office's to do, not a teacher's — the endpoint
-              is admin-only — so the dead end now names who can clear it and
-              where, instead of leaving a teacher staring at an empty list. */}
-          {!loadingRoster&&!roster.length&&<div style={{padding:"12px",fontSize:13,color:T.muted,lineHeight:1.7}}>
-            No students are enrolled in this subject yet, so there is no one to mark.
-            <br/>Ask the office to open <b>Classes</b> and enrol the class into its subjects.
-          </div>}
-          {roster.map(r=>(
-            <div key={r.id} style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,padding:"6px 8px"}}>
-              <div style={{fontSize:13,color:T.ink}}>
-                {r.student.name}
-                <span style={{color:T.muted,fontSize:11,marginLeft:6}}>{r.student.rollNo}</span>
-              </div>
-              <input
-                type="number" min="0" max={f.total} placeholder="—"
-                value={marks[r.student.id]??""}
-                onChange={e=>setMarks(m=>({...m,[r.student.id]:e.target.value}))}
-                style={{width:76,padding:"6px 10px",borderRadius:8,border:`1.5px solid ${T.border}`,fontSize:13,color:T.ink,background:T.card,outline:"none",textAlign:"right"}}
-              />
-            </div>
-          ))}
-        </div>
-
-        {err&&<div style={{background:`${T.danger}12`,color:T.danger,borderRadius:10,padding:"10px 14px",fontSize:13,marginBottom:12,border:`1px solid ${T.danger}30`}}>{err}</div>}
-        <div style={{display:"flex",gap:10,marginTop:8}}>
-          <Btn onClick={()=>setModal(null)} out color={T.muted} style={{flex:1,padding:"11px"}}>Cancel</Btn>
-          <Btn onClick={save} style={{flex:2,padding:"11px"}} disabled={!f.title||!f.subjectId||!f.total||saving}>{saving?"Saving…":"Create Assessment"}</Btn>
-        </div>
-      </Modal>
-    );
-  };
-
   /**
    * Grade book. One column per real assessment title in the chosen subject.
    *
@@ -9164,7 +9489,7 @@ const TeacherPortal=({user,db,onLogout,onReload,onUser})=>{
           }}
         />
       )}
-      {modal==="assessment"&&<AssessmentModal/>}
+      {modal==="assessment"&&<AssessmentModal subjects={mySubjects} terms={sessionTerms} onClose={()=>{setModal(null);onReload?.();}}/>}
     </Shell>
   );
 };

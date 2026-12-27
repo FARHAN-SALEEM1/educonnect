@@ -11,6 +11,7 @@ import { findAccessibleSubject } from "../utils/access.js";
 import { assessmentAverage } from "../utils/academics.js";
 import { policyFor } from "../services/grading.service.js";
 import { count } from "../utils/plural.js";
+import { calendarDateIn, DEFAULT_TIMEZONE } from "../utils/dates.js";
 
 /** Where-clause that keeps teachers to their own subjects. */
 const scopeWhere = (req) => ({
@@ -97,6 +98,36 @@ export const listAssessments = asyncHandler(async (req, res) => {
   return ok(res, data, "Assessments fetched", pageMeta(total, page, limit));
 });
 
+
+/**
+ * Whether a mark being entered is the paper already on file, or a new one.
+ *
+ * Entering the same paper again used to add a second row and say nothing. A
+ * teacher who typed 88, saw it should have been 92 and entered it again did
+ * not correct the mark — the child had both, and the reported average was 90.
+ * Two taps on a slow line gave three. That average is what the result card
+ * prints, what the class rank is built from and what the at-risk flag reads,
+ * so the only failure mode here is the silent one.
+ *
+ * The same paper is the same child, subject, term, title, kind **and day**.
+ * The day matters and is not padding: `tests/gradebookcolumns.test.js` exists
+ * because teachers reuse titles, and a "quiz" in August and a "quiz" in
+ * October are two different sittings that must both appear. Matching on the
+ * title alone merged them. Matching on the calendar day keeps them apart
+ * while still treating two entries made minutes apart as the one paper, which
+ * is the case this is here for — `takenOn` defaults to the moment of the
+ * request, so the instants differ even when the day does not.
+ *
+ * A correction made on a later day therefore lands as a second row. That is
+ * the honest outcome: on a different day the product cannot tell a correction
+ * from a second sitting, and a visible extra row can be deleted, where a
+ * silently averaged one cannot be noticed.
+ */
+const samePaperAmong = (candidates, takenOn, timeZone) => {
+  const day = calendarDateIn(timeZone, takenOn ? new Date(takenOn) : new Date());
+  return candidates.find((a) => calendarDateIn(timeZone, new Date(a.takenOn)) === day) ?? null;
+};
+
 /** POST /api/assessments — record one mark. */
 export const createAssessment = asyncHandler(async (req, res) => {
   // `session` names the year to file the mark under; it is not a column on the
@@ -124,6 +155,9 @@ export const createAssessment = asyncHandler(async (req, res) => {
 
   const enrollment = await prisma.enrollment.findFirst({
     where: { studentId, subjectId, ...sessionFilter(session?.id) },
+    // The school's own timezone decides which calendar day a mark was entered
+    // on, which is part of telling one sitting from another.
+    include: { student: { select: { institute: { select: { timezone: true } } } } },
   });
   if (!enrollment) {
     throw ApiError.badRequest(
@@ -133,15 +167,88 @@ export const createAssessment = asyncHandler(async (req, res) => {
     );
   }
 
-  const assessment = await prisma.assessment.create({
-    data: { ...data, enrollmentId: enrollment.id, examTermId: examTerm?.id ?? null },
+  /**
+   * Entering the same paper again corrects it rather than adding a second.
+   *
+   * This used to create a row every time, and nothing anywhere said so. A
+   * teacher who typed 88, saw it was meant to be 92 and entered it again did
+   * not correct the mark — the child then had both, and the reported average
+   * was 90. Tapping save twice on a slow line gave three. The average is the
+   * number the result card prints, the class rank is built from, and the
+   * at-risk flag reads, so the one failure mode here is the silent one.
+   *
+   * The same paper means the same child, the same subject, the same term, the
+   * same title and the same kind of assessment. Two quizzes a teacher both
+   * called "Quiz" are still two if they are of different kinds, and a school
+   * that genuinely wants a second with the same name gives it its own title —
+   * which is also the only way either of them can be told apart on a card.
+   *
+   * `takenOn` is deliberately not part of that identity. It defaults to the
+   * moment of the request, so two taps a second apart carry different values
+   * and matching on it would have missed the case this is here for.
+   */
+  const title = typeof data.title === "string" ? data.title.trim() : data.title;
+  const timeZone = enrollment.student?.institute?.timezone || DEFAULT_TIMEZONE;
+
+  /**
+   * Looking and writing have to be one step, or they are not a correction.
+   *
+   * Checking for the mark and then writing it is two statements, and six
+   * requests arriving together all looked before any of them had written —
+   * which produced two rows instead of one. There is no unique index that
+   * expresses this: the term is nullable, and in PostgreSQL two NULLs are
+   * distinct, so a mark belonging to no formal term would never collide; the
+   * title is matched case-insensitively, which a plain unique cannot do.
+   *
+   * So the enrolment row is locked for the length of the write. That is the
+   * narrowest lock that works — every mark for one child in one subject
+   * queues, and every other child's marks carry on in parallel, which is what
+   * a class of forty being entered at once actually needs.
+   */
+  const assessment = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT id FROM enrollments WHERE id = ${enrollment.id} FOR UPDATE`;
+
+    const candidates = await tx.assessment.findMany({
+      where: {
+        enrollmentId: enrollment.id,
+        examTermId: examTerm?.id ?? null,
+        title: { equals: title, mode: "insensitive" },
+        ...(data.type ? { type: data.type } : {}),
+      },
+      orderBy: { createdAt: "asc" },
+    });
+    const existing = samePaperAmong(candidates, data.takenOn, timeZone);
+
+    return existing
+      ? { row: await tx.assessment.update({ where: { id: existing.id }, data: { ...data, title } }), replaced: true }
+      : {
+          row: await tx.assessment.create({
+            data: { ...data, title, enrollmentId: enrollment.id, examTermId: examTerm?.id ?? null },
+          }),
+          replaced: false,
+        };
   });
+  const existing = assessment.replaced;
 
   // Roll the new mark into the student's subject score.
   await recalcEnrollment(enrollment.id);
 
-  audit(req, { action: "assessment.create", entity: "Assessment", entityId: assessment.id });
-  return created(res, assessment, "Assessment recorded");
+  const row = assessment.row;
+  audit(req, {
+    action: existing ? "assessment.update" : "assessment.create",
+    entity: "Assessment",
+    entityId: row.id,
+  });
+  // Said plainly, because a teacher who meant to add a second needs to know
+  // this replaced one instead — "recorded" twice over is how the duplicates
+  // went unnoticed in the first place.
+  return created(
+    res,
+    row,
+    existing
+      ? `${row.title} updated to ${row.obtained}/${row.total} — it was already recorded for this term, so this replaced it`
+      : "Assessment recorded"
+  );
 });
 
 /**
@@ -163,6 +270,14 @@ export const bulkCreateAssessments = asyncHandler(async (req, res) => {
   });
 
   const enrollmentByStudent = new Map(enrollments.map((e) => [e.studentId, e.id]));
+
+  // One read for the school's own timezone, which decides the calendar day a
+  // sitting belongs to. See samePaperAmong.
+  const school = await prisma.institute.findUnique({
+    where: { id: req.instituteId },
+    select: { timezone: true },
+  });
+  const timeZone = school?.timezone || DEFAULT_TIMEZONE;
 
   const skipped = [];
   const rows = [];
@@ -193,20 +308,77 @@ export const bulkCreateAssessments = asyncHandler(async (req, res) => {
     throw ApiError.badRequest("No valid results to record", skipped);
   }
 
-  await prisma.assessment.createMany({ data: rows });
+  /**
+   * A class entered twice is a class corrected, not a class counted twice.
+   *
+   * `createMany` added a second row for every child, so a teacher interrupted
+   * halfway and starting the sheet again doubled the whole register — and the
+   * average each of those children is ranked on. This takes the same view as
+   * the single-mark path above: the same subject, term, title and kind is the
+   * same paper, so it is updated.
+   */
+  const cleanTitle = typeof title === "string" ? title.trim() : title;
+  // Sorted, so two sheets for overlapping classes take their locks in the
+  // same order and cannot wait on each other for ever.
+  const lockIds = [...new Set(rows.map((r) => r.enrollmentId))].sort();
+
+  const { fresh, corrected } = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT id FROM enrollments WHERE id = ANY(${lockIds}) ORDER BY id FOR UPDATE`;
+
+    const already = await tx.assessment.findMany({
+      where: {
+        enrollmentId: { in: lockIds },
+        examTermId: examTerm?.id ?? null,
+        title: { equals: cleanTitle, mode: "insensitive" },
+        ...(type ? { type } : {}),
+      },
+      select: { id: true, enrollmentId: true, takenOn: true },
+    });
+    // Grouped per child first, so the day comparison picks that child's own
+    // sitting rather than whichever row happened to come back first.
+    const byEnrollment = new Map();
+    for (const id of lockIds) {
+      const mine = already.filter((a) => a.enrollmentId === id);
+      const same = samePaperAmong(mine, takenOn, timeZone);
+      if (same) byEnrollment.set(id, same.id);
+    }
+
+    const toCreate = rows.filter((r) => !byEnrollment.has(r.enrollmentId));
+    const toUpdate = rows.filter((r) => byEnrollment.has(r.enrollmentId));
+
+    if (toCreate.length) {
+      await tx.assessment.createMany({ data: toCreate.map((r) => ({ ...r, title: cleanTitle })) });
+    }
+    for (const row of toUpdate) {
+      await tx.assessment.update({
+        where: { id: byEnrollment.get(row.enrollmentId) },
+        data: { total: row.total, obtained: row.obtained, remarks: row.remarks, ...(row.takenOn && { takenOn: row.takenOn }) },
+      });
+    }
+    return { fresh: toCreate, corrected: toUpdate };
+  });
+
+  // Outside the transaction: a recalculation reads a good deal and holding
+  // forty enrolment locks while it runs would make one sheet block the next.
   for (const row of rows) await recalcEnrollment(row.enrollmentId);
 
   audit(req, {
     action: "assessment.bulk_create",
     entity: "Assessment",
-    meta: { subjectId, title, recorded: rows.length, skipped: skipped.length },
+    meta: { subjectId, title, recorded: fresh.length, updated: corrected.length, skipped: skipped.length },
   });
 
-  return created(
-    res,
-    { recorded: rows.length, skipped },
-    `${title} recorded for ${count(rows.length,"student")}`
-  );
+  /**
+   * Said three ways, because a sheet entered twice is the ordinary case and
+   * "recorded for 0 students, and updated for 10 others" is not a sentence.
+   */
+  const said = !corrected.length
+    ? `${cleanTitle} recorded for ${count(fresh.length,"student")}`
+    : !fresh.length
+      ? `${cleanTitle} updated for ${count(corrected.length,"student")} — they already had it this term, so this replaced it`
+      : `${cleanTitle} recorded for ${count(fresh.length,"student")}, and updated for ${count(corrected.length,"other")} who already had it this term`;
+
+  return created(res, { recorded: fresh.length, updated: corrected.length, skipped }, said);
 });
 
 /** PATCH /api/assessments/:id */
