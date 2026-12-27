@@ -9,6 +9,29 @@ import { DEFAULT_TIMEZONE, toStoredDate, todayIn } from "../utils/dates.js";
 import { alertGuardiansOfAbsence, newlyAbsent } from "../services/absence.service.js";
 import { count, hasHave } from "../utils/plural.js";
 
+
+/**
+ * An upsert, retried once when two people mark the same child at the same
+ * moment.
+ *
+ * `upsert` is a read and then a write, and `(studentId, date)` is unique, so
+ * two registers marked together both found nothing and both tried to insert:
+ * one won, and the other came back 409 "That already exists" — to a teacher
+ * who had just ticked a child present and whose tick had, as far as they
+ * could see, failed. The row exists by then, so running the same upsert again
+ * takes its update path and does exactly what they asked. Once is enough: the
+ * second attempt cannot lose the same race, because there is no longer a
+ * missing row to insert.
+ */
+const upsertAttendance = async (client, args) => {
+  try {
+    return await client.attendance.upsert(args);
+  } catch (e) {
+    if (e?.code !== "P2002") throw e;
+    return client.attendance.upsert(args);
+  }
+};
+
 /**
  * Every date in this controller is a calendar date in the *institute's*
  * timezone, stored as UTC midnight. See utils/dates.js for why.
@@ -149,7 +172,7 @@ export const markOne = asyncHandler(async (req, res) => {
   // does not tell the guardian a second time.
   const fresh = await newlyAbsent({ records: [{ studentId, status }], date: day });
 
-  const record = await prisma.attendance.upsert({
+  const record = await upsertAttendance(prisma, {
     where: { studentId_date: { studentId, date: day } },
     create: {
       studentId,
@@ -240,22 +263,38 @@ export const markBulk = asyncHandler(async (req, res) => {
    */
   const fresh = await newlyAbsent({ records: accepted, date: day });
 
-  await prisma.$transaction(
-    accepted.map((r) =>
-      prisma.attendance.upsert({
-        where: { studentId_date: { studentId: r.studentId, date: day } },
-        create: {
-          studentId: r.studentId,
-          instituteId: valid.get(r.studentId),
-          date: day,
-          status: r.status,
-          remarks: r.remarks ?? null,
-          markedById: req.user.id,
-        },
-        update: { status: r.status, remarks: r.remarks ?? null, markedById: req.user.id },
-      })
-    )
-  );
+  /**
+   * The whole register in one transaction, retried once as a whole.
+   *
+   * Each row is an upsert and so can lose the same race the single mark can;
+   * here a loss fails the batch, which would reject a register of forty
+   * because one child had just been marked by somebody else. The retry is of
+   * the transaction rather than the row, because that is the unit that failed.
+   */
+  const markAll = () =>
+    prisma.$transaction(
+      accepted.map((r) =>
+        prisma.attendance.upsert({
+          where: { studentId_date: { studentId: r.studentId, date: day } },
+          create: {
+            studentId: r.studentId,
+            instituteId: valid.get(r.studentId),
+            date: day,
+            status: r.status,
+            remarks: r.remarks ?? null,
+            markedById: req.user.id,
+          },
+          update: { status: r.status, remarks: r.remarks ?? null, markedById: req.user.id },
+        })
+      )
+    );
+
+  try {
+    await markAll();
+  } catch (e) {
+    if (e?.code !== "P2002") throw e;
+    await markAll();
+  }
 
   audit(req, {
     action: "attendance.bulk_mark",
