@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
+import { savedMarksNote } from "../../src/marks";
 
 import { api } from "../../src/api";
 import { T } from "../../src/theme";
@@ -104,7 +105,7 @@ export default function GradeEntry() {
     setSaving(true);
     setNote(null);
     try {
-      await api.submitGrades({
+      const res: any = await api.submitGrades({
         subjectId: picked.subjectId,
         title: title.trim(),
         type,
@@ -112,7 +113,7 @@ export default function GradeEntry() {
         total: max,
         results: entered.map((st) => ({ studentId: st.id, obtained: Number(marks[st.id]) })),
       });
-      setNote(`Saved. ${entered.length} ${entered.length === 1 ? "mark" : "marks"} recorded.`);
+      setNote(savedMarksNote(Number(res?.recorded ?? entered.length), Number(res?.updated ?? 0)));
       setTitle("");
       setMarks({});
       await load();
