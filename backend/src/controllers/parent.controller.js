@@ -3,7 +3,7 @@ import { env } from "../config/env.js";
 import { ApiError } from "../utils/ApiError.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { created, ok, paginate, pageMeta } from "../utils/response.js";
-import { nextParentCode } from "../utils/codes.js";
+import { nextParentCode, withFreshCode } from "../utils/codes.js";
 import crypto from "node:crypto";
 import { hashPassword } from "../utils/password.js";
 import { audit } from "../utils/audit.js";
@@ -190,10 +190,12 @@ export const createParent = asyncHandler(async (req, res) => {
     if (existing) throw ApiError.conflict("A user with this email already exists");
   }
 
-  const code = await nextParentCode(instituteId);
   const tempPassword = password || `EC-${crypto.randomBytes(4).toString("hex")}`;
 
-  const parent = await prisma.$transaction(async (tx) => {
+  // The code is ours to issue, so a clash on it is ours to resolve — two of
+  // these created at once read the same highest code and ask for the same
+  // next one. See withFreshCode.
+  const parent = await withFreshCode(() => nextParentCode(instituteId), (code) => prisma.$transaction(async (tx) => {
     let userId = null;
 
     if (createLogin) {
@@ -220,7 +222,7 @@ export const createParent = asyncHandler(async (req, res) => {
     }
 
     return record;
-  });
+  }));
 
   audit(req, { action: "parent.create", entity: "Parent", entityId: parent.id });
 

@@ -49,3 +49,45 @@ export async function nextTeacherCode(instituteId) {
 export async function nextParentCode(instituteId) {
   return `PAR${pad((await highestIssued("parent", { instituteId })) + 1)}`;
 }
+
+/** Did this unique-constraint failure land on the generated code column? */
+const clashedOnCode = (e) => {
+  if (e?.code !== "P2002") return false;
+  const target = e?.meta?.target;
+  const fields = Array.isArray(target) ? target : [target];
+  return fields.some((f) => String(f ?? "").toLowerCase().includes("code"));
+};
+
+/**
+ * Issue a code and use it, trying again if somebody else took it first.
+ *
+ * Every generator above reads the highest code issued so far and adds one.
+ * That is two steps, and nothing holds the series between them, so two
+ * admissions arriving together both read the same highest and both ask for
+ * the same next code. One wins and the rest fail on the unique index — six
+ * simultaneous admissions produced one student and five rejections.
+ *
+ * Those rejections read "That code is already in use", which names something
+ * the admin never typed and cannot change: the code is ours, not theirs. On
+ * a busy admission morning with two clerks at two desks, that is a dead end
+ * with no instruction in it.
+ *
+ * A clash here means "take the next number", so that is what this does. The
+ * code is re-read each time round, after the winner has committed, so the
+ * second attempt sees the number that was actually taken. The loop is bounded
+ * and gives up to the real error rather than spinning — and a P2002 on
+ * anything else, such as a roll number the admin really did type twice, is
+ * re-thrown untouched on the first go.
+ */
+export async function withFreshCode(next, create, attempts = 6) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await create(await next());
+    } catch (e) {
+      if (attempt >= attempts - 1 || !clashedOnCode(e)) throw e;
+      // A short, growing pause: the winner's transaction has to commit before
+      // re-reading the series can give a different answer.
+      await new Promise((r) => setTimeout(r, 15 * (attempt + 1)));
+    }
+  }
+}

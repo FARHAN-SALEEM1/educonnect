@@ -2,7 +2,7 @@ import { prisma, prismaRaw } from "../config/prisma.js";
 import { ApiError } from "../utils/ApiError.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { created, ok, paginate, pageMeta } from "../utils/response.js";
-import { nextStudentCode, reserveCodes } from "../utils/codes.js";
+import { nextStudentCode, reserveCodes, withFreshCode } from "../utils/codes.js";
 import { audit } from "../utils/audit.js";
 import { assertBranchInInstitute, findAccessibleStudent, studentScopeWhere } from "../utils/access.js";
 import { describeClash, spellingClashes, spellingProblem, spellings } from "../utils/classNames.js";
@@ -570,6 +570,32 @@ export const createStudent = asyncHandler(async (req, res) => {
   assertSeatsAvailable(institute, institute._count.students, 1);
 
   /**
+   * Counting the seats and taking one has to be one step.
+   *
+   * It was two. Six admissions arriving together all counted the same eleven
+   * students, all saw a seat free, and all took it: a school capped at twelve
+   * finished with fourteen, and the next admission was refused with "14 of 12
+   * seats used" — a message that states the contradiction out loud. Billing
+   * runs off that cap, so the gap is the vendor's, not the school's, but a
+   * limit that quietly is not a limit is still a broken promise on both sides.
+   *
+   * The institute row is locked for the length of the admission, so every
+   * admission into one school queues behind the last and counts what the one
+   * before it actually wrote. Admissions into other schools are untouched.
+   * The check above is left where it is: it runs before the lock and refuses
+   * the obvious cases without serialising anything, and the one below is the
+   * one that decides.
+   *
+   * The bulk importer does not need this — it reserves its whole batch in a
+   * single check and writes it in one go.
+   */
+  const seatGuard = async (tx) => {
+    await tx.$executeRaw`SELECT id FROM institutes WHERE id = ${instituteId} FOR UPDATE`;
+    const live = await tx.student.count({ where: { instituteId, deletedAt: null } });
+    assertSeatsAvailable(institute, live, 1);
+  };
+
+  /**
    * A roll number the recycle bin is holding.
    *
    * Without this the insert fails on the unique constraint, and the admin is
@@ -600,10 +626,13 @@ export const createStudent = asyncHandler(async (req, res) => {
 
   Object.assign(data, await spellLikeTheClass(instituteId, data.grade, data.section));
 
-  const code = await nextStudentCode(instituteId);
   const academicSessionId = subjectIds?.length ? await currentSessionId(instituteId) : null;
 
-  const student = await prisma.student.create({
+  // The code is ours to issue, so a clash on it is ours to resolve — see
+  // withFreshCode. Anything else the admin typed still fails as it did.
+  const student = await withFreshCode(() => nextStudentCode(instituteId), (code) => prisma.$transaction(async (tx) => {
+    await seatGuard(tx);
+    return tx.student.create({
     data: {
       ...data,
       code,
@@ -625,7 +654,8 @@ export const createStudent = asyncHandler(async (req, res) => {
       }),
     },
     include: { parent: true, enrollments: { include: { subject: true } } },
-  });
+    });
+  }));
 
   audit(req, { action: "student.create", entity: "Student", entityId: student.id });
   return created(res, student, `${student.name} admitted successfully`);
