@@ -121,9 +121,19 @@ export const spellingClashes = (values) => {
     .sort((a, b) => b.total - a.total);
 };
 
+/**
+ * Naming a spelling whose difference cannot be seen.
+ *
+ * "Grade  5" and "Grade 5" differ by one space, and HTML collapses it — so the
+ * notice read `"Grade 5" on 2 rows ... and "Grade 5" on 1 row`, which is
+ * nonsense to whoever has to act on it. Trimming already handles a space at
+ * either end; this is the one that survives in the middle.
+ */
+const visible = (value) => (/\s{2,}/.test(value) ? `"${value}" (with a double space)` : `"${value}"`);
+
 /** The clash as a sentence an admin can act on. */
 export const describeClash = (label, { spellings }) => {
-  const list = spellings.map((s) => `"${s.value}" on ${s.rows} ${s.rows === 1 ? "row" : "rows"}`);
+  const list = spellings.map((s) => `${visible(s.value)} on ${s.rows} ${s.rows === 1 ? "row" : "rows"}`);
   const last = list.pop();
   return (
     `${label} is written ${spellings.length} ways in this file — ` +

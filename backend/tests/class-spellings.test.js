@@ -127,7 +127,16 @@ describe("describeClash", () => {
     expect(line).toContain("Pick one spelling");
   });
 
-  it("says row rather than rows for a single row", () => {
+it("names a difference that cannot be seen", () => {
+    // "Grade  5" and "Grade 5" differ by one space, which HTML collapses — so
+    // the notice read as two identical spellings with different counts.
+    const [clash] = spellingClashes(["Grade 5", "Grade  5"]);
+    const line = describeClash("grade", clash);
+    expect(line).toContain("(with a double space)");
+    expect(line.match(/"Grade {1,2}5"/g)).toHaveLength(2);
+  });
+
+    it("says row rather than rows for a single row", () => {
     const [clash] = spellingClashes(["Grade 5", "grade 5"]);
     expect(describeClash("grade", clash)).toContain('"Grade 5" on 1 row.');
   });

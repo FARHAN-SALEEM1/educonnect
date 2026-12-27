@@ -6,6 +6,7 @@ import { useDb, fetchAll } from "./hooks/useDb.js";
 import { timeAgo, shortDay, toLegacyMessage, toLegacyUser } from "./adapters/legacy.js";
 import { downloadCsv, downloadJson, stamped } from "./utils/download.js";
 import { readImportSheet, IMPORT_COLUMNS, importTemplateRows } from "./utils/csv.js";
+import { describeClash, readDate, spellingClashes, tidyPhone } from "./utils/importTidy.js";
 import { identify } from "./sentry.js";
 import {
   emailError, phoneError, nameError, passwordError, positiveIntError,
@@ -2710,15 +2711,37 @@ const StudentImportModal=({onClose,onImported,seatsLeft=null,branches=[]})=>{
         if(seen.has(r.rollNo))problems.push(`roll number "${r.rollNo}" is duplicated in this file (also on line ${seen.get(r.rollNo)})`);
         else seen.set(r.rollNo,r.__line);
       }
-      if(r.dob&&Number.isNaN(new Date(r.dob).getTime()))problems.push("dob is not a valid date (use YYYY-MM-DD)");
+      /*
+        Read the file's own spelling of a date and a phone number first, the
+        same way the server does. Checking them raw meant a preview that
+        painted most of a real roster red — 0300-1234567 and 15/06/2014 are
+        how a register is written here — and nobody presses Import past that.
+      */
+      if(r.dob&&String(r.dob).trim()&&!readDate(r.dob).value){
+        problems.push(`dob "${String(r.dob).trim().slice(0,20)}" is not a date we can read — 15/06/2014, 15-Jun-2014 and 2014-06-15 all work`);
+      }
       const ge=emailError(r.guardianEmail,{required:false,label:"guardianEmail"});
       if(ge)problems.push(ge);
-      const ph=phoneError(r.phone,{required:false,label:"phone"});
+      const ph=phoneError(tidyPhone(r.phone).value,{required:false,label:"phone"});
       if(ph)problems.push(ph);
-      const gp=phoneError(r.guardianPhone,{required:false,label:"guardianPhone"});
+      const gp=phoneError(tidyPhone(r.guardianPhone).value,{required:false,label:"guardianPhone"});
       if(gp)problems.push(gp);
       return{line:r.__line,name:r.name||"(blank)",problems};
     }).filter(x=>x.problems.length);
+  },[sheet]);
+
+  /**
+   * One class spelled several ways — a problem with the file, not with a row.
+   *
+   * The server refuses this outright, so catching it here saves a round trip
+   * and, more to the point, says what to do while the file is still open.
+   */
+  const clashes=useMemo(()=>{
+    if(!sheet)return[];
+    return[
+      ...spellingClashes(sheet.records.map(r=>r.grade)).map(c=>describeClash("grade",c)),
+      ...spellingClashes(sheet.records.map(r=>r.section)).map(c=>describeClash("section",c)),
+    ];
   },[sheet]);
 
   const total=sheet?.records.length??0;
@@ -2728,7 +2751,7 @@ const StudentImportModal=({onClose,onImported,seatsLeft=null,branches=[]})=>{
     ? `The file is missing ${sheet.missing.length===1?"a required column":"required columns"}: ${sheet.missing.join(", ")}.`
     : "";
   const overSeats=seatsLeft!==null&&total>seatsLeft;
-  const canSend=Boolean(sheet)&&!headerProblem&&!busy&&(partial?goodCount>0:preflight.length===0);
+  const canSend=Boolean(sheet)&&!headerProblem&&!clashes.length&&!busy&&(partial?goodCount>0:preflight.length===0);
 
   const send=async()=>{
     setBusy(true);setServerErr("");setRowErrors(null);
@@ -2751,11 +2774,22 @@ const StudentImportModal=({onClose,onImported,seatsLeft=null,branches=[]})=>{
     <div style={{marginTop:12}}>
       <div style={{fontSize:12,fontWeight:700,color:T.danger,marginBottom:6}}>{title}</div>
       <div style={{maxHeight:180,overflowY:"auto",border:`1px solid ${T.danger}30`,borderRadius:10,background:`${T.danger}08`}}>
-        {items.map(e=>(
-          <div key={e.line} style={{padding:"8px 12px",borderBottom:`1px solid ${T.danger}18`,fontSize:12,lineHeight:1.6}}>
-            <span style={{fontWeight:700,color:T.ink}}>Line {e.line}</span>
-            <span style={{color:T.muted}}> — {e.name}</span>
-            <div style={{color:T.danger,marginTop:2}}>{e.problems.join(" · ")}</div>
+        {items.map((e,i)=>(
+          /*
+            Some problems are about the file rather than a row — one class
+            spelled several ways, for instance, which no single line is to
+            blame for. Those arrive without a line or a name, and heading them
+            "Line undefined — undefined" told the reader nothing while hiding
+            the sentence that actually says what to do.
+          */
+          <div key={e.line??`file-${i}`} style={{padding:"8px 12px",borderBottom:`1px solid ${T.danger}18`,fontSize:12,lineHeight:1.6}}>
+            {e.line!=null&&(
+              <>
+                <span style={{fontWeight:700,color:T.ink}}>Line {e.line}</span>
+                {e.name&&<span style={{color:T.muted}}> — {e.name}</span>}
+              </>
+            )}
+            <div style={{color:T.danger,marginTop:e.line!=null?2:0}}>{e.problems.join(" · ")}</div>
           </div>
         ))}
       </div>
@@ -2780,6 +2814,17 @@ const StudentImportModal=({onClose,onImported,seatsLeft=null,branches=[]})=>{
                 </div>
               ))}
             </div>
+            {/*
+              How the file was read, when it was not taken verbatim. A school's
+              export writes 0300-1234567 and 15/06/2014, and the import reads
+              both rather than refusing them — so it has to say so here, where
+              a head teacher can check the birthdays it had to interpret.
+            */}
+            {result.readAs&&(
+              <div style={{marginTop:12,paddingTop:12,borderTop:`1px solid ${T.success}30`,fontSize:12.5,lineHeight:1.65,color:T.muted}}>
+                {result.readAs}
+              </div>
+            )}
           </div>
           {result.errors?.length>0&&(
             <ErrorList items={result.errors} title={`${count(result.errors.length,"row")} ${result.errors.length===1?"was":"were"} skipped`}/>
@@ -2853,6 +2898,16 @@ const StudentImportModal=({onClose,onImported,seatsLeft=null,branches=[]})=>{
               </div>
 
               {headerProblem&&<div style={{background:`${T.danger}12`,color:T.danger,borderRadius:10,padding:"10px 14px",fontSize:13,marginBottom:12,border:`1px solid ${T.danger}30`}}>{headerProblem}</div>}
+              {/*
+                One class written several ways. Shown whole rather than as a
+                count, because the sentence names each spelling and how many
+                rows carry it — which is what turns this into one find-and-
+                replace rather than a hunt. It also disables Import, so leaving
+                it unsaid would be a button that refuses without a reason.
+              */}
+              {clashes.map((message,i)=>(
+                <div key={i} style={{background:`${T.danger}12`,color:T.danger,borderRadius:10,padding:"10px 14px",fontSize:12.5,lineHeight:1.65,marginBottom:12,border:`1px solid ${T.danger}30`}}>{message}</div>
+              ))}
               {sheet.unknown.length>0&&<div style={{background:`${T.warning}12`,color:T.warning,borderRadius:10,padding:"10px 14px",fontSize:12,marginBottom:12,border:`1px solid ${T.warning}30`}}>Ignored column{sheet.unknown.length===1?"":"s"}: {sheet.unknown.join(", ")} — these are not imported.</div>}
               {overSeats&&<div style={{background:`${T.warning}12`,color:T.warning,borderRadius:10,padding:"10px 14px",fontSize:12,marginBottom:12,border:`1px solid ${T.warning}30`}}>This file has {count(total,"row")} but the plan has {seatsLeft} seat{seatsLeft===1?"":"s"} left. The server will refuse the import.</div>}
 
