@@ -8464,6 +8464,132 @@ const EditProfileCard=({user,onUser,email,phoneFallback,note,setNote,t})=>{
   );
 };
 
+/**
+ * The dialog that enters a whole class's marks.
+ *
+ * Declared out here, at module scope, and not inside TeacherPortal. Inside,
+ * every render of the portal gave it a new function identity, so React threw
+ * the mounted copy away and built a fresh one — losing the half-filled form
+ * with it. That made the note below impossible: writing the note re-rendered
+ * the portal, which blanked the very form the teacher was reading it over.
+ */
+const AssessmentModal=({subjects,terms,onClose})=>{
+  const[f,setF]=useState({
+    subjectId:subjects[0]?.id??"",
+    title:"",type:"QUIZ",term:"",total:"20",
+    takenOn:todayISO(),
+  });
+  const s=(k,v)=>setF(x=>({...x,[k]:v}));
+  const[roster,setRoster]=useState([]);
+  const[marks,setMarks]=useState({});
+  const[loadingRoster,setLoadingRoster]=useState(false);
+  const[saving,setSaving]=useState(false);
+  const[err,setErr]=useState("");
+
+  // Pull the class list whenever the chosen subject changes.
+  useEffect(()=>{
+    if(!f.subjectId){setRoster([]);return;}
+    let cancelled=false;
+    setLoadingRoster(true);
+    api.subjects.get(f.subjectId)
+      .then(sub=>{if(!cancelled){setRoster(sub.enrollments??[]);setMarks({});}})
+      .catch(e=>{if(!cancelled)setErr(e.message);})
+      .finally(()=>{if(!cancelled)setLoadingRoster(false);});
+    return()=>{cancelled=true;};
+  },[f.subjectId]);
+
+  /**
+   * What the API said, when it said something worth stopping for.
+   *
+   * A sheet entered twice corrects the register rather than doubling it, and
+   * this dialog used to close on silence either way — so a teacher who had
+   * already entered this sheet saw no difference at all between the two
+   * attempts, and no reason to doubt the second had simply been added on top
+   * of the first. Nothing on the screen distinguished them.
+   */
+  const[note,setNote]=useState("");
+
+  const save=async()=>{
+    const results=roster
+      .filter(r=>marks[r.student.id]!==undefined&&marks[r.student.id]!=="")
+      .map(r=>({studentId:r.student.id,obtained:Number(marks[r.student.id])}));
+
+    if(!results.length){setErr("Enter a mark for at least one student.");return;}
+
+    setSaving(true);setErr("");
+    try{
+      const r=await api.assessments.bulkCreate({
+        subjectId:f.subjectId,
+        title:f.title,
+        type:f.type,
+        // Left blank the mark belongs to no term, which is honest: it then
+        // appears on the full-year card only.
+        ...(f.term&&{term:f.term}),
+        total:Number(f.total),
+        takenOn:f.takenOn,
+        results,
+      });
+      // Stay open when something was replaced, so the teacher reads it.
+      if(r?.updated>0)setNote(r.__message??`${f.title} replaced the marks already recorded for this term.`);
+      else onClose();
+    }catch(e){
+      setErr(e.errors?.[0]?.message||e.message||"Could not save the assessment.");
+    }finally{
+      setSaving(false);
+    }
+  };
+
+  return(
+    <Modal title="Add New Assessment" onClose={onClose} width={520}>
+      <Inp label="Assessment Title*" value={f.title} onChange={e=>s("title",e.target.value)} placeholder="e.g. Quiz 3 / Test 2 / Project"/>
+      <Sel label="Subject*" options={subjects.map(x=>({v:x.id,l:`${x.name}${x.grade?` — ${x.grade}`:""}`}))} value={f.subjectId} onChange={e=>s("subjectId",e.target.value)}/>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
+        <Sel label="Type" options={["QUIZ","TEST","ASSIGNMENT","PROJECT","LAB","EXAM"]} value={f.type} onChange={e=>s("type",e.target.value)}/>
+        <Sel label="Term" options={[{v:"",l:"No term"},...terms.map(t=>({v:t.name,l:t.name}))]} value={f.term} onChange={e=>s("term",e.target.value)}/>
+      </div>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
+        <Inp label="Date" value={f.takenOn} onChange={e=>s("takenOn",e.target.value)} type="date" max={todayISO()}/>
+        <Inp label="Total Marks*" value={f.total} onChange={e=>s("total",e.target.value)} type="number"/>
+      </div>
+
+      <div style={{fontSize:11,fontWeight:700,color:T.muted,marginBottom:6,textTransform:"uppercase",letterSpacing:".6px"}}>
+        Marks {roster.length>0&&`(${count(roster.length,"student")})`}
+      </div>
+      <div style={{maxHeight:220,overflowY:"auto",border:`1.5px solid ${T.border}`,borderRadius:10,padding:"6px",marginBottom:14,background:T.paper}}>
+        {loadingRoster&&<div style={{padding:"12px",fontSize:13,color:T.muted}}>Loading class list…</div>}
+        {/* Enrolling is the office's to do, not a teacher's — the endpoint
+            is admin-only — so the dead end now names who can clear it and
+            where, instead of leaving a teacher staring at an empty list. */}
+        {!loadingRoster&&!roster.length&&<div style={{padding:"12px",fontSize:13,color:T.muted,lineHeight:1.7}}>
+          No students are enrolled in this subject yet, so there is no one to mark.
+          <br/>Ask the office to open <b>Classes</b> and enrol the class into its subjects.
+        </div>}
+        {roster.map(r=>(
+          <div key={r.id} style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,padding:"6px 8px"}}>
+            <div style={{fontSize:13,color:T.ink}}>
+              {r.student.name}
+              <span style={{color:T.muted,fontSize:11,marginLeft:6}}>{r.student.rollNo}</span>
+            </div>
+            <input
+              type="number" min="0" max={f.total} placeholder="—"
+              value={marks[r.student.id]??""}
+              onChange={e=>setMarks(m=>({...m,[r.student.id]:e.target.value}))}
+              style={{width:76,padding:"6px 10px",borderRadius:8,border:`1.5px solid ${T.border}`,fontSize:13,color:T.ink,background:T.card,outline:"none",textAlign:"right"}}
+            />
+          </div>
+        ))}
+      </div>
+
+      {err&&<div style={{background:`${T.danger}12`,color:T.danger,borderRadius:10,padding:"10px 14px",fontSize:13,marginBottom:12,border:`1px solid ${T.danger}30`}}>{err}</div>}
+      {note&&<div style={{background:`${T.success}12`,color:T.ink,borderRadius:10,padding:"10px 14px",fontSize:13,lineHeight:1.6,marginBottom:12,border:`1px solid ${T.success}30`}}>{note}</div>}
+      <div style={{display:"flex",gap:10,marginTop:8}}>
+        <Btn onClick={onClose} out color={T.muted} style={{flex:1,padding:"11px"}}>{note?"Done":"Cancel"}</Btn>
+        <Btn onClick={save} style={{flex:2,padding:"11px"}} disabled={!f.title||!f.subjectId||!f.total||saving}>{saving?"Saving…":"Create Assessment"}</Btn>
+      </div>
+    </Modal>
+  );
+};
+
 /** Change own password. The API signs out every other device on success. */
 const ChangePasswordCard=({t})=>{
   const[f,setF]=useState({current:"",next:"",confirm:""});
@@ -8666,14 +8792,24 @@ const TeacherPortal=({user,db,onLogout,onReload,onUser})=>{
 
     setQuickBusy(sub.enrollmentId);setQuickMsg(null);
     try{
-      await api.assessments.create({
+      const r=await api.assessments.create({
         studentId:student.id, subjectId:sub.id,
         title:quickTitle.trim(), type:"TEST",
         obtained, total,
         ...(quickTerm&&{term:quickTerm}),
       });
       const pct=Math.round((obtained/total)*1000)/10;
-      setQuickMsg({bad:false,text:`${student.name} — ${quickTitle.trim()}: ${obtained}/${total} (${pct}%) recorded.`});
+      /*
+        Entering the same paper again replaces it rather than adding a second,
+        and the API says so. This screen wrote its own "recorded." over the
+        top, so a teacher correcting a mark was told the same thing as a
+        teacher entering one for the first time — which is how marks counted
+        twice went unnoticed in the first place. The local wording carries the
+        percentage, which is worth keeping, so the two are said together.
+      */
+      const replaced=/updated/i.test(r?.__message??"");
+      setQuickMsg({bad:false,text:
+        `${student.name} — ${quickTitle.trim()}: ${obtained}/${total} (${pct}%) ${replaced?"— this replaced the mark already recorded for this term.":"recorded."}`});
       setQuickScores(v=>{const{[sub.enrollmentId]:_,...rest}=v;return rest;});
       onReload?.();
     }catch(e){
@@ -8849,110 +8985,6 @@ const TeacherPortal=({user,db,onLogout,onReload,onUser})=>{
   };
 
   /** Marks entry: pick a subject, then type a mark for each enrolled student. */
-  const AssessmentModal=()=>{
-    const[f,setF]=useState({
-      subjectId:mySubjects[0]?.id??"",
-      title:"",type:"QUIZ",term:"",total:"20",
-      takenOn:todayISO(),
-    });
-    const s=(k,v)=>setF(x=>({...x,[k]:v}));
-    const[roster,setRoster]=useState([]);
-    const[marks,setMarks]=useState({});
-    const[loadingRoster,setLoadingRoster]=useState(false);
-    const[saving,setSaving]=useState(false);
-    const[err,setErr]=useState("");
-
-    // Pull the class list whenever the chosen subject changes.
-    useEffect(()=>{
-      if(!f.subjectId){setRoster([]);return;}
-      let cancelled=false;
-      setLoadingRoster(true);
-      api.subjects.get(f.subjectId)
-        .then(sub=>{if(!cancelled){setRoster(sub.enrollments??[]);setMarks({});}})
-        .catch(e=>{if(!cancelled)setErr(e.message);})
-        .finally(()=>{if(!cancelled)setLoadingRoster(false);});
-      return()=>{cancelled=true;};
-    },[f.subjectId]);
-
-    const save=async()=>{
-      const results=roster
-        .filter(r=>marks[r.student.id]!==undefined&&marks[r.student.id]!=="")
-        .map(r=>({studentId:r.student.id,obtained:Number(marks[r.student.id])}));
-
-      if(!results.length){setErr("Enter a mark for at least one student.");return;}
-
-      setSaving(true);setErr("");
-      try{
-        await api.assessments.bulkCreate({
-          subjectId:f.subjectId,
-          title:f.title,
-          type:f.type,
-          // Left blank the mark belongs to no term, which is honest: it then
-          // appears on the full-year card only.
-          ...(f.term&&{term:f.term}),
-          total:Number(f.total),
-          takenOn:f.takenOn,
-          results,
-        });
-        setModal(null);
-        onReload?.();
-      }catch(e){
-        setErr(e.errors?.[0]?.message||e.message||"Could not save the assessment.");
-      }finally{
-        setSaving(false);
-      }
-    };
-
-    return(
-      <Modal title="Add New Assessment" onClose={()=>setModal(null)} width={520}>
-        <Inp label="Assessment Title*" value={f.title} onChange={e=>s("title",e.target.value)} placeholder="e.g. Quiz 3 / Test 2 / Project"/>
-        <Sel label="Subject*" options={mySubjects.map(x=>({v:x.id,l:`${x.name}${x.grade?` — ${x.grade}`:""}`}))} value={f.subjectId} onChange={e=>s("subjectId",e.target.value)}/>
-        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
-          <Sel label="Type" options={["QUIZ","TEST","ASSIGNMENT","PROJECT","LAB","EXAM"]} value={f.type} onChange={e=>s("type",e.target.value)}/>
-          <Sel label="Term" options={[{v:"",l:"No term"},...sessionTerms.map(t=>({v:t.name,l:t.name}))]} value={f.term} onChange={e=>s("term",e.target.value)}/>
-        </div>
-        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
-          <Inp label="Date" value={f.takenOn} onChange={e=>s("takenOn",e.target.value)} type="date" max={todayISO()}/>
-          <Inp label="Total Marks*" value={f.total} onChange={e=>s("total",e.target.value)} type="number"/>
-        </div>
-
-        <div style={{fontSize:11,fontWeight:700,color:T.muted,marginBottom:6,textTransform:"uppercase",letterSpacing:".6px"}}>
-          Marks {roster.length>0&&`(${count(roster.length,"student")})`}
-        </div>
-        <div style={{maxHeight:220,overflowY:"auto",border:`1.5px solid ${T.border}`,borderRadius:10,padding:"6px",marginBottom:14,background:T.paper}}>
-          {loadingRoster&&<div style={{padding:"12px",fontSize:13,color:T.muted}}>Loading class list…</div>}
-          {/* Enrolling is the office's to do, not a teacher's — the endpoint
-              is admin-only — so the dead end now names who can clear it and
-              where, instead of leaving a teacher staring at an empty list. */}
-          {!loadingRoster&&!roster.length&&<div style={{padding:"12px",fontSize:13,color:T.muted,lineHeight:1.7}}>
-            No students are enrolled in this subject yet, so there is no one to mark.
-            <br/>Ask the office to open <b>Classes</b> and enrol the class into its subjects.
-          </div>}
-          {roster.map(r=>(
-            <div key={r.id} style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,padding:"6px 8px"}}>
-              <div style={{fontSize:13,color:T.ink}}>
-                {r.student.name}
-                <span style={{color:T.muted,fontSize:11,marginLeft:6}}>{r.student.rollNo}</span>
-              </div>
-              <input
-                type="number" min="0" max={f.total} placeholder="—"
-                value={marks[r.student.id]??""}
-                onChange={e=>setMarks(m=>({...m,[r.student.id]:e.target.value}))}
-                style={{width:76,padding:"6px 10px",borderRadius:8,border:`1.5px solid ${T.border}`,fontSize:13,color:T.ink,background:T.card,outline:"none",textAlign:"right"}}
-              />
-            </div>
-          ))}
-        </div>
-
-        {err&&<div style={{background:`${T.danger}12`,color:T.danger,borderRadius:10,padding:"10px 14px",fontSize:13,marginBottom:12,border:`1px solid ${T.danger}30`}}>{err}</div>}
-        <div style={{display:"flex",gap:10,marginTop:8}}>
-          <Btn onClick={()=>setModal(null)} out color={T.muted} style={{flex:1,padding:"11px"}}>Cancel</Btn>
-          <Btn onClick={save} style={{flex:2,padding:"11px"}} disabled={!f.title||!f.subjectId||!f.total||saving}>{saving?"Saving…":"Create Assessment"}</Btn>
-        </div>
-      </Modal>
-    );
-  };
-
   /**
    * Grade book. One column per real assessment title in the chosen subject.
    *
@@ -9457,7 +9489,7 @@ const TeacherPortal=({user,db,onLogout,onReload,onUser})=>{
           }}
         />
       )}
-      {modal==="assessment"&&<AssessmentModal/>}
+      {modal==="assessment"&&<AssessmentModal subjects={mySubjects} terms={sessionTerms} onClose={()=>{setModal(null);onReload?.();}}/>}
     </Shell>
   );
 };
