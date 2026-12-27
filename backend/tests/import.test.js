@@ -139,9 +139,28 @@ it("built its fixtures", async () => {
 });
 
 describe("CSV import — student phone column", () => {
-  it("rejects a landline, a +92 number and a wrong length", async () => {
+  /**
+   * This used to also refuse "+923001234567" and "0300-1234567".
+   *
+   * That was the form's rule applied to a file, and on the first realistic
+   * roster — five hundred rows a school exported from its own register — it
+   * threw out four rows in five, almost all of them for punctuation. A country
+   * code and a dash do not change which number it is, so the import now reads
+   * them and stores the one canonical form; see utils/importTidy.js. The form
+   * itself is unchanged and still refuses them, because one person typing one
+   * number can fix it there and then.
+   *
+   * What follows is the line that decision draws, and both sides of it matter.
+   */
+  it("still refuses a number that is not a mobile, however it is punctuated", async () => {
     if (skip()) return;
-    for (const bad of ["04235761234", "+923001234567", "0300123456", "0300-1234567"]) {
+    for (const bad of [
+      "04235761234",   // a landline — tidying must not rescue it
+      "042-3576-1234", // the same landline, written for a human
+      "0300123456",    // ten digits: a typo, not a format
+      "030012345678",  // twelve digits
+      "0400123 4567",  // right length, wrong prefix
+    ]) {
       const res = await send([row({ phone: bad })]);
       expect(res.status, `${bad} should be rejected`).toBe(422);
       const problems = problemsFrom(res);
@@ -150,6 +169,29 @@ describe("CSV import — student phone column", () => {
         `${bad} should produce a phone problem, got ${JSON.stringify(problems)}`
       ).toBe(true);
     }
+  });
+
+  it("reads the ways a school's own export writes a mobile", async () => {
+    if (skip()) return;
+    for (const written of ["0300-1234567", "0300 123 4567", "+923001234567", "(0300) 1234567"]) {
+      const res = await send([row({ phone: written })]);
+      expect(res.status, `${written} should be accepted, got ${JSON.stringify(problemsFrom(res))}`)
+        .toBe(201);
+      // Read from the row itself, because what matters is what was stored,
+      // not what the response happened to echo back.
+      const stored = await prismaRaw.student.findUnique({
+        where: { id: res.body.data.students[0].id },
+        select: { phone: true },
+      });
+      expect(stored.phone, `${written} should be stored canonically`).toBe("03001234567");
+    }
+  });
+
+  it("says that it tidied them, rather than changing them silently", async () => {
+    if (skip()) return;
+    const res = await send([row({ phone: "0300-1234567" })]);
+    expect(res.status).toBe(201);
+    expect(res.body.message).toMatch(/tidied 1 phone number/);
   });
 
   it("explains why, rather than just failing", async () => {

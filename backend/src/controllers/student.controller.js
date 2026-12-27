@@ -5,7 +5,8 @@ import { created, ok, paginate, pageMeta } from "../utils/response.js";
 import { nextStudentCode, reserveCodes } from "../utils/codes.js";
 import { audit } from "../utils/audit.js";
 import { assertBranchInInstitute, findAccessibleStudent, studentScopeWhere } from "../utils/access.js";
-import { spellingProblem, spellings } from "../utils/classNames.js";
+import { describeClash, spellingClashes, spellingProblem, spellings } from "../utils/classNames.js";
+import { describeTidying, readDate, tidyPhone } from "../utils/importTidy.js";
 import { policyFor } from "../services/grading.service.js";
 import { PLAN_PUBLIC } from "../utils/publicFields.js";
 import {
@@ -696,6 +697,33 @@ export const importStudents = asyncHandler(async (req, res) => {
   const sectionSpellings = spellings(existing.map((s) => s.section));
 
   /**
+   * A file that disagrees with itself, caught before anything is written.
+   *
+   * The near-miss check below compares each row against the spellings the
+   * school already uses, which is no help at all on the first file a school
+   * ever sends — an empty school has no spellings, so a roster writing the
+   * same class as "Grade 5", "grade 5", "Grade  5", "5" and "Class 5" imported
+   * five separate year groups. Nothing failed. The register, the class rank,
+   * the attendance sheet and the end-of-year promotion then quietly worked on
+   * five classes of sixty rather than one of three hundred, and the school had
+   * no way to see why.
+   *
+   * This refuses the whole file, `partial` or not: half of a contradictory
+   * roster still creates the phantom classes, and the fix is one find-and-
+   * replace in a spreadsheet rather than an afternoon in the recycle bin.
+   */
+  const clashes = [
+    ...spellingClashes(rows.map((r) => r.grade)).map((c) => describeClash("grade", c)),
+    ...spellingClashes(rows.map((r) => r.section)).map((c) => describeClash("section", c)),
+  ];
+  if (clashes.length) {
+    throw ApiError.unprocessable(
+      `This file writes the same class more than one way — nothing was imported.`,
+      clashes.map((message) => ({ problems: [message] }))
+    );
+  }
+
+  /**
    * The classes the school runs.
    *
    * A class holds no student rows — the class page, the register and the
@@ -724,9 +752,50 @@ export const importStudents = asyncHandler(async (req, res) => {
   const errors = [];
   const seenRolls = new Set();
 
+  /**
+   * What the import had to read rather than take verbatim.
+   *
+   * Reported back to the admin, because a file that was tidied silently is a
+   * file nobody checks. See utils/importTidy.js for why tidying happens here
+   * and not in the validator every other route shares.
+   */
+  const tidied = { phones: 0, dates: 0, assumedDayFirst: 0 };
+
   rows.forEach((row, index) => {
     const line = index + 2; // +1 for zero-index, +1 for the header row
     const problems = [];
+
+    /**
+     * Read the file's own spelling of a phone number and a date before any
+     * rule looks at them. A school's export writes 0300-1234567 and 15/06/2014
+     * because that is how a register is written here; the stored value is
+     * still the one canonical form, and the validators below are unchanged.
+     */
+    const phoneHere = tidyPhone(row.phone);
+    const guardianPhoneHere = tidyPhone(row.guardianPhone);
+    const rowTidied = {
+      phones: (phoneHere.changed ? 1 : 0) + (guardianPhoneHere.changed ? 1 : 0),
+      dates: 0,
+      assumedDayFirst: 0,
+    };
+    row = { ...row, phone: phoneHere.value, guardianPhone: guardianPhoneHere.value };
+
+    let dobValue = row.dob;
+    if (row.dob != null && String(row.dob).trim()) {
+      const read = readDate(row.dob);
+      if (read.value) {
+        if (read.form !== "iso") rowTidied.dates += 1;
+        if (read.form === "assumedDayFirst") rowTidied.assumedDayFirst += 1;
+        dobValue = read.value;
+      } else {
+        dobValue = null;
+        problems.push(
+          `dob "${String(row.dob).trim().slice(0, 20)}" is not a date we can read — ` +
+            `15/06/2014, 15-Jun-2014 and 2014-06-15 all work`
+        );
+      }
+    }
+    row = { ...row, dob: dobValue };
 
     if (!row.name?.trim()) problems.push("name is required");
     if (!row.grade?.trim()) problems.push("grade is required");
@@ -766,10 +835,6 @@ export const importStudents = asyncHandler(async (req, res) => {
       }
     }
 
-    if (row.dob && Number.isNaN(new Date(row.dob).getTime())) {
-      problems.push("dob is not a valid date (use YYYY-MM-DD)");
-    }
-
     // Email and both phone columns go through the same rules as every other route.
     const guardianEmail = emailProblem(row.guardianEmail, "guardianEmail");
     if (guardianEmail.problem) problems.push(guardianEmail.problem);
@@ -782,6 +847,13 @@ export const importStudents = asyncHandler(async (req, res) => {
       errors.push({ line, name: row.name ?? "(blank)", problems });
       return;
     }
+
+    // Counted here rather than where it was read, so the figure reported to
+    // the admin describes the rows that were actually written. A row tidied
+    // and then rejected for some other reason changed nothing.
+    tidied.phones += rowTidied.phones;
+    tidied.dates += rowTidied.dates;
+    tidied.assumedDayFirst += rowTidied.assumedDayFirst;
 
     seenRolls.add(roll);
     // Carry the normalised address forward so the guardian lookup and the
@@ -946,8 +1018,12 @@ export const importStudents = asyncHandler(async (req, res) => {
       seatsRemaining: seats - result.madeStudents.length,
       students: result.madeStudents,
       errors,
+      // Only the rows that made it were tidied, so the count matches what was
+      // actually written rather than what the file contained.
+      readAs: describeTidying(tidied),
     },
-    `Imported ${count(result.madeStudents.length,"student")}${errors.length ? `, skipped ${errors.length}` : ""}.`
+    `Imported ${count(result.madeStudents.length,"student")}${errors.length ? `, skipped ${errors.length}` : ""}.` +
+      (describeTidying(tidied) ? ` ${describeTidying(tidied)}` : "")
   );
 });
 
