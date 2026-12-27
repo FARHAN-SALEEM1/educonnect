@@ -207,6 +207,20 @@ const css=`
     .ec-print-card,.ec-print-card *{visibility:visible!important;}
     .ec-print-card{position:absolute!important;left:0;top:0;width:100%;border:none!important;
       border-radius:0!important;padding:0!important;box-shadow:none!important;}
+    /* A whole class at once: the sheet is what gets lifted to the top of the
+       page, and each card inside it flows, with a page break after all but the
+       last. Printing one card is unchanged — a lone .ec-print-card is still
+       positioned absolutely, because everything hidden around it still takes
+       up the space it was occupying. */
+    .ec-print-sheet,.ec-print-sheet *{visibility:visible!important;}
+    .ec-print-sheet{position:absolute!important;left:0;top:0;width:100%;
+      /* On screen the sheet is a scrolling box with a fixed height. On paper
+         that height is a guillotine: without this, printing eighty cards gave
+         the top of the first one and nothing else. */
+      max-height:none!important;overflow:visible!important;gap:0!important;}
+    .ec-print-sheet .ec-print-card{position:static!important;width:auto!important;
+      break-after:page;page-break-after:always;}
+    .ec-print-sheet .ec-print-card:last-child{break-after:auto;page-break-after:auto;}
     .ec-no-print{display:none!important;}
   }
   @media (max-width:520px){
@@ -3783,28 +3797,16 @@ const GenerateInvoicesModal=({period,label,defaultFee,onClose,onDone})=>{
 };
 
 
-const ReportCardModal=({studentId,onClose})=>{
-  const[data,setData]=useState(null);
-  const[err,setErr]=useState("");
-  /** Which term the card covers. Empty means the whole year. */
-  const[term,setTerm]=useState("");
-  /**
-   * Which academic year the card covers. Empty means the one the school is
-   * running; a past year is reached by name. The list comes from the card
-   * itself, so it can only ever offer years the school actually has.
-   */
-  const[session,setSession]=useState("");
-  const[sessions,setSessions]=useState([]);
-
-  useEffect(()=>{
-    let cancelled=false;
-    setData(null);setErr("");
-    api.students.report(studentId,{term:term||undefined,session:session||undefined})
-      .then(r=>{if(!cancelled)setData(r);})
-      .catch(e=>{if(!cancelled)setErr(e.message||"Could not build the result card.");});
-    return()=>{cancelled=true;};
-  },[studentId,term,session]);
-
+/**
+ * The printed card itself, with nothing of the screen around it.
+ *
+ * Split out of `ReportCardModal` so a whole class can be laid out at once. A
+ * school issues these in one go at the end of term — eighty of them — and
+ * opening a child, printing, closing, opening the next is not a thing anybody
+ * does eighty times. Everything here comes from `data` alone, so the same
+ * markup serves one card and three hundred.
+ */
+const ReportCardBody=({data})=>{
   const money=(n)=>`Rs. ${Number(n||0).toLocaleString("en-PK")}`;
   /**
    * Dates on this document are days, not moments — a date of birth most of
@@ -3840,36 +3842,8 @@ const ReportCardModal=({studentId,onClose})=>{
   const outstanding=fees.filter(f=>f.status!=="PAID"&&f.status!=="WAIVED")
     .reduce((sum,f)=>sum+Number(f.amount||0)+Number(f.lateFee||0)-Number(f.discount||0)-Number(f.paidAmount||0),0);
 
-  return(
-    <Modal title="Result Card" onClose={onClose} width={780}>
-      {/* A card is about one academic year and one term within it. The years
-          offered are the ones this student actually has — the server sends its
-          own list, so the picker can never ask for a card that does not exist. */}
-      <div className="ec-no-print" style={{display:"flex",alignItems:"center",gap:10,marginBottom:14,flexWrap:"wrap"}}>
-        {(data?.sessions?.length??0)>1&&(
-          <>
-            <span style={{fontSize:12,color:T.muted,fontWeight:600}}>Session</span>
-            <div style={{minWidth:150}}>
-              <Sel
-                options={(data?.sessions??[]).map(s=>({
-                  v:s.name,
-                  l:s.isCurrent?`${s.name} — current`:s.name,
-                }))}
-                value={session||data?.session?.name||""}
-                onChange={e=>setSession(e.target.value)}/>
-            </div>
-          </>
-        )}
-        <span style={{fontSize:12,color:T.muted,fontWeight:600}}>Reporting period</span>
-        <div style={{minWidth:170}}>
-          <Sel options={termOptions(data?.terms)} value={term} onChange={e=>setTerm(e.target.value)}/>
-        </div>
-      </div>
-      {err&&<div style={{background:`${T.danger}12`,color:T.danger,borderRadius:10,padding:"10px 14px",fontSize:13,marginBottom:12,border:`1px solid ${T.danger}30`}}>{err}</div>}
-      {!data&&!err&&<div style={{padding:"40px",textAlign:"center",color:T.muted,fontSize:13}}>Building the result card…</div>}
 
-      {data&&(
-        <>
+  return(
           <div className="ec-print-card" style={{border:`1px solid ${T.border}`,borderRadius:12,padding:"22px",background:T.card}}>
             {/* school header */}
             <div style={{textAlign:"center",borderBottom:`2px solid ${T.forest}`,paddingBottom:12,marginBottom:16}}>
@@ -4072,6 +4046,63 @@ const ReportCardModal=({studentId,onClose})=>{
               <span>Class Teacher / Principal ____________________</span>
             </div>
           </div>
+  );
+};
+
+
+const ReportCardModal=({studentId,onClose})=>{
+  const[data,setData]=useState(null);
+  const[err,setErr]=useState("");
+  /** Which term the card covers. Empty means the whole year. */
+  const[term,setTerm]=useState("");
+  /**
+   * Which academic year the card covers. Empty means the one the school is
+   * running; a past year is reached by name. The list comes from the card
+   * itself, so it can only ever offer years the school actually has.
+   */
+  const[session,setSession]=useState("");
+  const[sessions,setSessions]=useState([]);
+
+  useEffect(()=>{
+    let cancelled=false;
+    setData(null);setErr("");
+    api.students.report(studentId,{term:term||undefined,session:session||undefined})
+      .then(r=>{if(!cancelled)setData(r);})
+      .catch(e=>{if(!cancelled)setErr(e.message||"Could not build the result card.");});
+    return()=>{cancelled=true;};
+  },[studentId,term,session]);
+
+  return(
+    <Modal title="Result Card" onClose={onClose} width={780}>
+      {/* A card is about one academic year and one term within it. The years
+          offered are the ones this student actually has — the server sends its
+          own list, so the picker can never ask for a card that does not exist. */}
+      <div className="ec-no-print" style={{display:"flex",alignItems:"center",gap:10,marginBottom:14,flexWrap:"wrap"}}>
+        {(data?.sessions?.length??0)>1&&(
+          <>
+            <span style={{fontSize:12,color:T.muted,fontWeight:600}}>Session</span>
+            <div style={{minWidth:150}}>
+              <Sel
+                options={(data?.sessions??[]).map(s=>({
+                  v:s.name,
+                  l:s.isCurrent?`${s.name} — current`:s.name,
+                }))}
+                value={session||data?.session?.name||""}
+                onChange={e=>setSession(e.target.value)}/>
+            </div>
+          </>
+        )}
+        <span style={{fontSize:12,color:T.muted,fontWeight:600}}>Reporting period</span>
+        <div style={{minWidth:170}}>
+          <Sel options={termOptions(data?.terms)} value={term} onChange={e=>setTerm(e.target.value)}/>
+        </div>
+      </div>
+      {err&&<div style={{background:`${T.danger}12`,color:T.danger,borderRadius:10,padding:"10px 14px",fontSize:13,marginBottom:12,border:`1px solid ${T.danger}30`}}>{err}</div>}
+      {!data&&!err&&<div style={{padding:"40px",textAlign:"center",color:T.muted,fontSize:13}}>Building the result card…</div>}
+
+      {data&&(
+        <>
+          <ReportCardBody data={data}/>
 
           <div style={{display:"flex",gap:10,marginTop:16}} className="ec-no-print">
             <Btn onClick={onClose} out color={T.muted} style={{flex:1,padding:"11px"}}>Close</Btn>
@@ -5506,6 +5537,205 @@ const SlotModal=({slot,classes,subjects,teachers,onClose,onSaved})=>{
   );
 };
 
+/**
+ * Every card in a class, in one go.
+ *
+ * The end of term is the one day a school *must* produce these, and it
+ * produces them by the roomful. Until now the only way was to open a child,
+ * print, close, open the next — which is fine for the seven children in a
+ * demo and is not a thing anyone does eighty times.
+ *
+ * There is no new endpoint. Each card is the same `GET /students/:id/report`
+ * the single card uses, so the figures on a printed sheet are the figures on
+ * the screen by construction, rather than by a second implementation that
+ * would drift.
+ *
+ * Fetched a few at a time. Eighty requests one after another is twenty
+ * seconds of nothing happening; eighty at once is a thundering herd at the
+ * one endpoint that reads a whole cohort to work out a rank. Six keeps it
+ * near four seconds without the school's own server becoming the problem.
+ */
+/**
+ * The classes a card could be printed for, in the order a register lists them.
+ *
+ * Numeric collation, because "Grade 10" sorts before "Grade 2" otherwise and
+ * the picker reads as though the school cannot count. Only active children:
+ * a graduated or transferred child has a card already and is not in the pile
+ * being printed today.
+ */
+export const classRollup=(students)=>{
+  const seen=new Map();
+  for(const s of students??[]){
+    if(s.status!=="active")continue;
+    const key=`${s.grade??""}|${s.section??""}`;
+    seen.set(key,(seen.get(key)??0)+1);
+  }
+  return[...seen.entries()]
+    .map(([key,n])=>{const[grade,section]=key.split("|");return{key,grade,section,n};})
+    .sort((a,b)=>a.grade.localeCompare(b.grade,undefined,{numeric:true})
+      ||a.section.localeCompare(b.section,undefined,{numeric:true}));
+};
+
+/**
+ * One class's children, in the order the pile should come out: by roll number,
+ * numerically, falling back to the name where a roll number is missing or two
+ * children share one.
+ */
+export const classRoll=(students,key)=>{
+  if(!key)return[];
+  const[grade,section]=key.split("|");
+  return(students??[])
+    .filter(s=>s.status==="active"&&(s.grade??"")===grade&&(s.section??"")===section)
+    .sort((a,b)=>String(a.rollNo??"").localeCompare(String(b.rollNo??""),undefined,{numeric:true})
+      ||String(a.name??"").localeCompare(String(b.name??"")));
+};
+
+const ClassResultCardsModal=({db,onClose})=>{
+  const classes=useMemo(()=>classRollup(db.students),[db.students]);
+
+  const[picked,setPicked]=useState(classes[0]?.key??"");
+  const[term,setTerm]=useState("");
+  const[terms,setTerms]=useState([]);
+  const[cards,setCards]=useState(null);
+  const[failed,setFailed]=useState([]);
+  const[done,setDone]=useState(0);
+  const[busy,setBusy]=useState(false);
+  const[err,setErr]=useState("");
+  /**
+   * Set once this dialog is really gone, so a batch in flight stops writing to
+   * state nobody is looking at.
+   *
+   * Reset on mount as well, which is not ceremony: StrictMode runs an effect
+   * mount → unmount → mount in development, so a cleanup-only version latched
+   * this to true before the first click and every build sat at "Building 0 of
+   * 2" forever.
+   */
+  const stop=useRef(false);
+  useEffect(()=>{stop.current=false;return()=>{stop.current=true;};},[]);
+
+  const roll=useMemo(()=>classRoll(db.students,picked),[db.students,picked]);
+
+  /**
+   * The terms on offer come from a card rather than a constant, because they
+   * are the school's own. One child's card is enough to learn them, and it is
+   * the cheapest way to ask.
+   */
+  useEffect(()=>{
+    let cancelled=false;
+    if(!roll.length){setTerms([]);return;}
+    api.students.report(roll[0].id)
+      .then(r=>{if(!cancelled)setTerms(r?.terms??[]);})
+      .catch(()=>{if(!cancelled)setTerms([]);});
+    return()=>{cancelled=true;};
+  },[roll]);
+
+  const build=async()=>{
+    setBusy(true);setErr("");setCards(null);setFailed([]);setDone(0);
+    const out=new Array(roll.length).fill(null);
+    const bad=[];
+    let next=0;
+    const worker=async()=>{
+      while(next<roll.length&&!stop.current){
+        const i=next;next+=1;
+        const child=roll[i];
+        try{
+          out[i]=await api.students.report(child.id,{term:term||undefined});
+        }catch(e){
+          bad.push({name:child.name,why:e.message||"could not be built"});
+        }
+        if(!stop.current)setDone(d=>d+1);
+      }
+    };
+    try{
+      await Promise.all(Array.from({length:Math.min(6,roll.length)},worker));
+      if(stop.current)return;
+      const got=out.filter(Boolean);
+      if(!got.length)throw new Error("None of these cards could be built.");
+      setCards(got);setFailed(bad);
+    }catch(e){
+      setErr(e.message||"Could not build the cards.");
+    }finally{
+      if(!stop.current)setBusy(false);
+    }
+  };
+
+  const chosen=classes.find(c=>c.key===picked);
+
+  return(
+    <Modal title="Result Cards for a Class" onClose={onClose} width={820}>
+      {!cards&&(
+        <div className="ec-no-print">
+          {!classes.length&&(
+            <div style={{padding:"30px 0",textAlign:"center",color:T.muted,fontSize:13}}>
+              No active students yet, so there are no cards to print.
+            </div>
+          )}
+          {classes.length>0&&(
+            <>
+              <div style={{display:"flex",gap:12,flexWrap:"wrap",alignItems:"flex-end",marginBottom:14}}>
+                <div style={{flex:"1 1 220px"}}>
+                  <div style={{fontSize:12,color:T.muted,fontWeight:600,marginBottom:6}}>Class</div>
+                  <Sel
+                    options={classes.map(c=>({v:c.key,l:`${c.grade} ${c.section} — ${c.n} ${c.n===1?"student":"students"}`}))}
+                    value={picked} onChange={e=>setPicked(e.target.value)}/>
+                </div>
+                <div style={{flex:"1 1 200px"}}>
+                  <div style={{fontSize:12,color:T.muted,fontWeight:600,marginBottom:6}}>Reporting period</div>
+                  <Sel options={termOptions(terms)} value={term} onChange={e=>setTerm(e.target.value)}/>
+                </div>
+              </div>
+              <p style={{fontSize:13,lineHeight:1.7,color:T.muted,margin:"0 0 16px"}}>
+                {chosen
+                  ?`This will build ${chosen.n} ${chosen.n===1?"card":"cards"} for ${chosen.grade} ${chosen.section}, then print them one to a page.`
+                  :"Pick a class to begin."}
+              </p>
+              {busy&&(
+                <div style={{background:T.paper,borderRadius:10,padding:"12px 14px",fontSize:13,color:T.muted,marginBottom:12}}>
+                  Building {done} of {roll.length}…
+                </div>
+              )}
+              {err&&<div style={{background:`${T.danger}12`,color:T.danger,borderRadius:10,padding:"10px 14px",fontSize:13,marginBottom:12,border:`1px solid ${T.danger}30`}}>{err}</div>}
+              <div style={{display:"flex",gap:10}}>
+                <Btn out color={T.muted} onClick={onClose} style={{flex:1,padding:"11px"}}>Cancel</Btn>
+                <Btn onClick={build} disabled={busy||!roll.length} style={{flex:2,padding:"11px"}}>
+                  {busy?`Building ${done} of ${roll.length}…`:`Build ${roll.length} ${roll.length===1?"card":"cards"}`}
+                </Btn>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {cards&&(
+        <>
+          <div className="ec-no-print" style={{marginBottom:14}}>
+            <div style={{background:`${T.success}12`,border:`1px solid ${T.success}30`,borderRadius:10,padding:"12px 14px",fontSize:13,color:T.ink}}>
+              {cards.length} {cards.length===1?"card is":"cards are"} ready — one to a page.
+              {failed.length>0&&(
+                <div style={{color:T.danger,marginTop:6,fontSize:12.5,lineHeight:1.6}}>
+                  {/* Named rather than counted: a school has to know which child
+                      is missing from the pile, not how many. */}
+                  Could not build {failed.length===1?"a card":"cards"} for {failed.map(f=>f.name).join(", ")}.
+                </div>
+              )}
+            </div>
+            <div style={{display:"flex",gap:10,marginTop:12}}>
+              <Btn out color={T.muted} onClick={onClose} style={{flex:1,padding:"11px"}}>Close</Btn>
+              <Btn onClick={()=>window.print()} style={{flex:2,padding:"11px"}}>Print / Save as PDF</Btn>
+            </div>
+          </div>
+          {/* The sheet is what print lifts to the page; each card inside it
+              breaks to its own. See the @media print block. */}
+          <div className="ec-print-sheet" style={{display:"flex",flexDirection:"column",gap:18,maxHeight:460,overflowY:"auto"}}>
+            {cards.map((c,i)=><ReportCardBody key={c.student?.id??i} data={c}/>)}
+          </div>
+        </>
+      )}
+    </Modal>
+  );
+};
+
+
 const ADMIN_TABS=["dashboard","students","teachers","parents","classes","timetable","attendance","fees","messages","notices","reports","billing","settings"];
 
 /**
@@ -5875,7 +6105,13 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
   const[bin,setBin]=useState(null);
   /** Student id whose result card is open, or null. */
   const[reportCard,setReportCard]=useState(null);
-  useCloseOnTab(tab,setModal,setReportCard,setBin);
+  /**
+   * The whole-class card sheet. Kept here and not inside ReportsTab, which is
+   * declared inside this component and so is a new component on every render
+   * of it — state put there does not survive the next one.
+   */
+  const[classCards,setClassCards]=useState(false);
+  useCloseOnTab(tab,setModal,setReportCard,setBin,setClassCards);
   const[noticeBusy,setNoticeBusy]=useState("");
 
   /**
@@ -6046,6 +6282,7 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
     });
 
     const CARDS=[
+      ["▤","Result Cards for a Class","Every child's printed card for one class, one to a page — the end-of-term job.",T.forest,"cards",()=>setClassCards(true),"Open"],
       ["◈","Academic Report","Every student's subject average and attendance in one sheet.",T.purple,"academic",academic],
       ["◷","Attendance Report","Attendance rate per student, sorted lowest first so absentees surface.",T.blue,"attendance",attendance],
       ["◑","Fee Collection Report","Every invoice with status, due date, payment date and method.",T.success,"fees",feeReport],
@@ -6061,7 +6298,7 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
         {err&&<div style={{background:`${T.danger}12`,color:T.danger,borderRadius:10,padding:"11px 15px",fontSize:13,marginBottom:14,border:`1px solid ${T.danger}30`}}>{err}</div>}
         {note&&<div style={{background:`${T.success}12`,color:T.success,borderRadius:10,padding:"11px 15px",fontSize:13,marginBottom:14,border:`1px solid ${T.success}30`}}>✓ {note}</div>}
         <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:16}}>
-          {CARDS.map(([ic,t,d,c,key,fn])=>(
+          {CARDS.map(([ic,t,d,c,key,fn,label])=>(
             <Crd key={t} style={{padding:"26px",transition:"transform .2s,box-shadow .2s"}}
               onMouseEnter={e=>{e.currentTarget.style.transform="translateY(-3px)";e.currentTarget.style.boxShadow="0 12px 36px rgba(0,0,0,.1)";}}
               onMouseLeave={e=>{e.currentTarget.style.transform="";e.currentTarget.style.boxShadow="";}}>
@@ -6069,7 +6306,7 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
               <div style={{fontFamily:"Georgia,serif",fontSize:16,fontWeight:700,color:T.ink,marginBottom:8}}>{t}</div>
               <p style={{fontSize:13,color:T.muted,lineHeight:1.65,marginBottom:16}}>{d}</p>
               <Btn out color={c} onClick={fn} disabled={busy===key} style={{padding:"8px 18px",fontSize:12}}>
-                {busy===key?"Building…":key==="custom"?"Download JSON":"Download CSV"}
+                {busy===key?"Building…":label??(key==="custom"?"Download JSON":"Download CSV")}
               </Btn>
             </Crd>
           ))}
@@ -8106,6 +8343,7 @@ const AdminPortal=({user,db,setDb,onLogout,onReload})=>{
       )}
       {modal&&["Student","Teacher","Parent"].includes(modal)&&<UserModal type={modal}/>}
       {reportCard&&<ReportCardModal studentId={reportCard} onClose={()=>setReportCard(null)}/>}
+      {classCards&&<ClassResultCardsModal db={db} onClose={()=>setClassCards(false)}/>}
       {bin&&(
         <RecycleBinModal
           initialKind={bin}
