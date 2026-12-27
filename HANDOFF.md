@@ -5403,6 +5403,35 @@ aur GRADUATED student ki attendance (blocker #12). Teeno par wajah section 6n ke
 
 ---
 
+## Sentry ki privacy — `npm run sentry:selfcheck`
+
+```
+npm run sentry:selfcheck    # koi account, koi DSN, koi network nahi
+npm run sentry:verify       # asli DSN chahiye; aakhri qadam insaan karta hai
+```
+
+Teen tehen hain. `tests/sentry.test.js` scrubber ko parakhta hai — **hamara code**.
+`sentry:verify` aapki apni installation aur DSN ko — magar uska chautha qadam ye
+hai ke insaan Sentry khol kar aankh se canary dhoondhe, jo **upgrade ke baad koi
+yaad nahi rakhega**.
+
+Beech ki tehen yahi nayi script hai: asli `verify-sentry.js` ko localhost par
+Sentry ke naqli ingest ke saamne chalati hai, jo bytes SDK ne waqai bheje unhein
+rakhti hai, aur un mein har canary dhoondti hai — bachay ka naam, guardian ka
+email aur mobile, reset token, refresh cookie, bearer token, aur URL ka record id.
+Sath hi ye bhi ke jo **hona chahiye** wo gaya: error, route pattern, acting user
+ka opaque id, role, institute.
+
+**Ye fail bhi hoti hai** — yahi iske pass hone ki wajah hai. `scrub` ko jaldi
+return karwa kar, `dataCollection` default par chhor kar aur `sendDefaultPii` on
+karke: teen leak — refresh cookie, URL ka record id, aur `request.url`. Exit 1.
+
+Jo ye **nahi** batati: aapke apne project mein kuch pahunch raha hai ya nahi. Us
+ka jawab sirf asli DSN ke sath `sentry:verify` deti hai.
+
+
+---
+
 ## Poore saal ka chakkar — `npm run year-walk`
 
 ```

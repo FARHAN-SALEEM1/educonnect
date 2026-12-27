@@ -32,7 +32,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "setup": "node scripts/guard-destructive.js \"setup\" && prisma generate && prisma migrate dev --name init && node prisma/seed.js",
-    "year-walk": "node scripts/year-walk.js"
+    "year-walk": "node scripts/year-walk.js",
+    "sentry:selfcheck": "node scripts/sentry-selfcheck.js"
   },
   "prisma": {
     "seed": "node prisma/seed.js"
