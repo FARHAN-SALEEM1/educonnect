@@ -1805,11 +1805,29 @@ export const promoteStudents = asyncHandler(async (req, res) => {
   const span = defaultSpan(toSession, 4);
   if (!span) throw ApiError.badRequest(`"${toSession}" is not a session this can date.`);
 
-  const destination = await prisma.academicSession.upsert({
-    where: { instituteId_name: { instituteId: institute.id, name: toSession } },
-    create: { instituteId: institute.id, name: toSession, ...span, isCurrent: false },
-    update: {},
-  });
+  /**
+   * Retried once, because an admin presses Promote twice when it feels slow.
+   *
+   * `upsert` is a read and then a write, and (instituteId, name) is unique,
+   * so two runs arriving together both found no session and both tried to
+   * create it. One won; the other was answered 409 "That name is already in
+   * use" — about a session name the admin never typed, on a button that
+   * promotes a class. The second attempt cannot lose the same race, because
+   * by then the row is there and the upsert takes its update path.
+   */
+  const ensureSession = () =>
+    prisma.academicSession.upsert({
+      where: { instituteId_name: { instituteId: institute.id, name: toSession } },
+      create: { instituteId: institute.id, name: toSession, ...span, isCurrent: false },
+      update: {},
+    });
+  let destination;
+  try {
+    destination = await ensureSession();
+  } catch (e) {
+    if (e?.code !== "P2002") throw e;
+    destination = await ensureSession();
+  }
 
   /**
    * One transaction for the lot. A half-promoted class — some students in the
@@ -1864,6 +1882,17 @@ export const promoteStudents = asyncHandler(async (req, res) => {
       code = `${base}-${n}`;
     }
 
+    /**
+     * The same race, one level down: two promotions into a class the school
+     * has not made yet both read "no such class" and both create it.
+     *
+     * Not caught here. In PostgreSQL a failed statement aborts the whole
+     * transaction — every later command answers "current transaction is
+     * aborted" — so reading the class back on this same `tx` cannot work. I
+     * tried it and that is exactly what it did. The retry belongs around the
+     * transaction, where the second attempt's findFirst above sees the class
+     * the winner made and never reaches this line.
+     */
     return tx.academicClass.create({
       data: {
         instituteId: institute.id,
@@ -1876,26 +1905,87 @@ export const promoteStudents = asyncHandler(async (req, res) => {
   };
 
   let createdClass = null;
-  await prisma.$transaction(async (tx) => {
+  // How many the log actually took. With skipDuplicates this is less than
+  // the class size when somebody has already run this promotion, which is
+  // the difference the message below has to carry.
+  let recorded = 0;
+  const runPromotion = () => prisma.$transaction(async (tx) => {
+    /**
+     * The school is held for the length of the rollover.
+     *
+     * Reading who had already been moved and writing the move were two
+     * steps, so an admin who pressed Promote twice — because moving a class
+     * takes a moment and the button gave no sign of working — ran both at
+     * once. Both read an empty promotion log, both wrote one, and eight
+     * children ended with sixteen entries in the log this controller reads
+     * to decide who has already been dealt with. The second run also raced
+     * the class and session it creates, and lost with 409 "That name is
+     * already in use" — about a name the admin never typed.
+     *
+     * A rollover is rare, deliberate and heavy, and two of them at once is
+     * always a mistake, so serialising them per school costs nothing real.
+     * Other schools roll over in parallel as before.
+     */
+    await tx.$executeRaw`SELECT id FROM institutes WHERE id = ${institute.id} FOR UPDATE`;
+
+    /**
+     * Who is still to move, re-read now that nobody else can be writing.
+     *
+     * The same check ran before the lock, on purpose: it answers the
+     * ordinary "you already did this" in full, with the names, before any
+     * of this starts. This one exists only to catch the run that slipped in
+     * between, and it is the one that decides what gets written.
+     */
+    const already = studentIds?.length
+      ? []
+      : await tx.studentPromotion.findMany({
+          where: {
+            instituteId: institute.id,
+            toSession,
+            studentId: { in: students.map((s) => s.id) },
+          },
+          select: { studentId: true },
+        });
+    const settled = new Set(already.map((r) => r.studentId));
+    const toMove = students.filter((s) => !settled.has(s.id));
+    recorded = toMove.length;
+    if (!toMove.length) return;
+
     createdClass = await ensureDestinationClass(tx);
 
-    for (const s of students) {
-      await tx.studentPromotion.create({
-        data: {
-          studentId: s.id,
-          instituteId: institute.id,
-          fromSession,
-          toSession,
-          fromGrade: s.grade,
-          fromSection: s.section,
-          toGrade: outcome === "GRADUATED" ? null : toGrade,
-          toSection: outcome === "GRADUATED" ? null : toSection,
-          outcome,
-          notes: notes ?? null,
-          promotedById: req.user.id,
-        },
-      });
+    /**
+     * The log in one write rather than one per child in the loop below.
+     *
+     * No unique index stands behind this, deliberately. A school is meant to
+     * be able to correct a rollover — to go back and retain or graduate a
+     * child it had already promoted — and that correction is a second row
+     * for the same child and session. `@@unique([studentId, toSession])` was
+     * my first attempt here and it took that away; tests/promotion.test.js
+     * caught it, because retaining and graduating both stopped recording
+     * anything at all.
+     *
+     * What must not happen is the same run writing the log twice, and the
+     * lock above is what prevents that: the second run re-reads this log,
+     * finds the class already dealt with, and has nobody left to move.
+     */
+    const written = await tx.studentPromotion.createMany({
+      data: toMove.map((s) => ({
+        studentId: s.id,
+        instituteId: institute.id,
+        fromSession,
+        toSession,
+        fromGrade: s.grade,
+        fromSection: s.section,
+        toGrade: outcome === "GRADUATED" ? null : toGrade,
+        toSection: outcome === "GRADUATED" ? null : toSection,
+        outcome,
+        notes: notes ?? null,
+        promotedById: req.user.id,
+      })),
+    });
+    recorded = written.count;
 
+    for (const s of toMove) {
       await tx.student.update({
         where: { id: s.id },
         data:
@@ -1928,6 +2018,7 @@ export const promoteStudents = asyncHandler(async (req, res) => {
       }
     }
   });
+  await runPromotion();
 
   audit(req, {
     action: "student.promote",
@@ -1951,7 +2042,15 @@ export const promoteStudents = asyncHandler(async (req, res) => {
       curriculum: curriculum.map((c) => c.name),
       enrolmentsCreated: moves.length * curriculum.length,
     },
-    `${count(students.length,"student")} ${outcome === "RETAINED" ? `${verb} ${fromGrade} ${fromSection}` : verb} for ${toSession}.` +
+    /*
+      Counted from what the log actually took, not from the class size.
+      Pressing Promote twice used to answer "8 students moved" both times,
+      which reads as sixteen; the second run moved nobody, because they had
+      already been moved a moment earlier.
+    */
+    (recorded === 0 && students.length
+      ? `Those ${count(students.length,"student")} had already been ${outcome === "GRADUATED" ? "graduated" : "moved"} into ${toSession}. Nothing changed.`
+      : `${count(recorded,"student")} ${outcome === "RETAINED" ? `${verb} ${fromGrade} ${fromSection}` : verb} for ${toSession}.`) +
       (skipped.length ? ` ${count(skipped.length,"student")} already moved into ${toSession} and ${skipped.length === 1 ? "was" : "were"} left alone.` : "")
   );
 });

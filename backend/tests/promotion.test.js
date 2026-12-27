@@ -415,3 +415,64 @@ describe("a class promoted after the one below it", () => {
     expect(again.body.message).toContain("already been moved into 2027-28");
   });
 });
+
+/**
+ * The admin who presses Promote twice.
+ *
+ * Moving a class takes a moment and the button gives no sign of working, so
+ * it gets pressed again. Reading who had already been moved and writing the
+ * move used to be two steps, so both runs read an empty promotion log and
+ * both wrote one: eight children, sixteen entries, in the very log this
+ * controller reads to decide who has already been dealt with. The second run
+ * also raced the class and the session it creates, and lost with 409 "That
+ * name is already in use" — about a name the admin never typed.
+ *
+ * The fix is a lock on the school for the length of the rollover, not a
+ * unique index on the log. A unique index was my first attempt and it broke
+ * something this product does on purpose: a school is meant to be able to
+ * correct a rollover, going back to retain or graduate a child it had
+ * already promoted, and that correction is a second row for the same child
+ * and session. Two tests above caught it.
+ */
+describe("promoting the same class twice at once", () => {
+  const RACE_SESSION = "2033-34";
+
+  it("moves each child once and logs each move once", async () => {
+    if (skip()) return;
+    const ids = [];
+    for (const n of [1, 2, 3, 4, 5, 6]) {
+      ids.push(await makeStudent(`Race Child ${n}`, "R", `RACE-${n}-${stamp}`));
+    }
+
+    const go = () =>
+      as(admin).post("/api/students/promote").send({
+        fromGrade: "Grade 8", fromSection: "R",
+        toGrade: "Grade 9", toSection: "R",
+        toSession: RACE_SESSION, outcome: "PROMOTED",
+      });
+
+    const both = await Promise.all([go(), go()]);
+    // Neither is an error: one moves them, the other finds nothing left to do.
+    expect(both.map((r) => r.status)).toEqual([200, 200]);
+
+    for (const id of ids) {
+      expect(await gradeOf(id)).toMatchObject({ grade: "Grade 9", section: "R" });
+      const log = await prismaRaw.studentPromotion.count({
+        where: { studentId: id, toSession: RACE_SESSION },
+      });
+      expect(log, "the log decides who has already moved — it cannot say it twice").toBe(1);
+    }
+  }, 90_000);
+
+  it("says plainly that the second run changed nothing", async () => {
+    if (skip()) return;
+    // Same class, same session, once more — the sequential case of the above.
+    const again = await as(admin).post("/api/students/promote").send({
+      fromGrade: "Grade 9", fromSection: "R",
+      toGrade: "Grade 10", toSection: "R",
+      toSession: RACE_SESSION, outcome: "PROMOTED",
+    });
+    expect(again.status).toBe(400);
+    expect(again.body.message).toContain(`already been moved into ${RACE_SESSION}`);
+  }, 40_000);
+});
