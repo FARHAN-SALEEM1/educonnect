@@ -620,6 +620,24 @@ model Enrollment {
   /// the year they are repeating.
   academicSessionId String
   currentScore      Float? // 0-100
+  /// What the marks behind `currentScore` add up to: 82 out of 100.
+  ///
+  /// Kept so that subjects can be combined the way a school combines them —
+  /// by marks. A percentage on its own carries no size, so averaging the
+  /// percentages of a 100-mark paper and a 50-mark one treats them as equals,
+  /// and the overall figure then disagrees with the grand total printed under
+  /// it on the same card. `marksOutOf` is that missing weight.
+  ///
+  /// Null where a score has no marks behind it — a figure typed by hand has
+  /// no "out of" — in which case there is no weight to apply and the readers
+  /// fall back to a plain mean.
+  ///
+  /// Written only by `recalcEnrollment`, beside `currentScore`, from the same
+  /// assessments. Under term weighting `currentScore` is the weighted blend
+  /// while these stay the plain sum: the weighting decides how the subject's
+  /// own percentage was reached, not how big the subject is.
+  marksObtained     Float?
+  marksOutOf        Float?
   previousScore     Float?
   predictedScore    Float?
   letterGrade       String? // A+, A, A−, B+ ...

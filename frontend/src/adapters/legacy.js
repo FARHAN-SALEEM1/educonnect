@@ -241,6 +241,15 @@ export const toLegacySubjects = (subjects = []) =>
      * last test: -0%" in red. A number nobody recorded is not a number.
      */
     prev: s.previousScore ?? null,
+    /**
+     * The marks this subject's score was out of — its size when the portals
+     * combine subjects. A paper out of 50 is half of one out of 100, and a
+     * figure that ignores that disagrees with the result card.
+     *
+     * Null when nothing was marked, in which case the reader falls back to a
+     * plain mean rather than inventing a weight.
+     */
+    outOf: s.marksOutOf ?? null,
     grade: s.grade ?? "—",
     teacher: s.teacher ?? "Unassigned",
     // Identity, not the display name — two staff can share a name, and the

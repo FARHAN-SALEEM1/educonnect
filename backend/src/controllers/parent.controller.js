@@ -77,7 +77,7 @@ export const getParent = asyncHandler(async (req, res) => {
       students: {
         where: { deletedAt: null },
         include: {
-          enrollments: { where: sessionFilter(sessionId), select: { currentScore: true } },
+          enrollments: { where: sessionFilter(sessionId), select: { currentScore: true, marksOutOf: true } },
           feeInvoices: { where: { status: { in: ["PENDING", "OVERDUE"] } } },
         },
       },

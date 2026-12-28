@@ -26,9 +26,71 @@ export const letterGrade = (score) => platform.letterGrade(score);
 export const gradePoint = (score) => platform.gradePoint(score);
 
 
+/**
+ * One child's overall figure across their subjects.
+ *
+ * Combined by marks, not by averaging the percentages — because a school
+ * combines subjects by marks. Islamiat out of 50 is half the paper that
+ * Mathematics out of 100 is, and a child on 50/100 and 50/50 has 100 out of
+ * 150, which is 66.7%. Averaging 50% and 100% says 75%.
+ *
+ * Both numbers used to appear on the same result card: 75% in the "Overall
+ * Average" box a parent reads first, and `100 / 150 = 66.7%` in the Total row
+ * below it. The grade beside that row came from the 75%, so the card could
+ * print 66.7% and award an A for it while its own scale called 66.7% a B. The
+ * class position was ordered on it too, which is the number a Pakistani school
+ * is least willing to be wrong about.
+ *
+ * `marksOutOf` is the weight, stored on the enrolment by `recalcEnrollment`
+ * from the same assessments that produced `currentScore`. Weighting a
+ * percentage by the marks it was scored out of returns exactly the pooled
+ * figure — `Σ(score × outOf) / Σ(outOf)` is `100 × Σobtained / Σ(outOf)` —
+ * so this agrees with the grand total by construction rather than by anyone
+ * remembering to keep the two in step.
+ *
+ * It falls back to the plain mean when any scored subject has no weight. That
+ * should not arise for marks entered through the product — `recalcEnrollment`
+ * clears the score when there are no assessments, so a score implies marks —
+ * but rows predating this, and a paper recorded as out of nothing, have no
+ * size to be weighted by. Dropping those subjects would quietly leave a real
+ * score off a child's card, which is worse than an unweighted mean.
+ */
+/**
+ * How a class is doing in one subject: every child counts once.
+ *
+ * `averageScore` answers a different question — how one child is doing across
+ * their subjects — and weighs by marks to answer it, because a paper out of 50
+ * is half of one out of 100. Point it at a subject's enrolments and that
+ * weighting turns into something nobody means: a child who sat three papers
+ * gets more say in the class average than one who sat two, so a class looks
+ * better or worse depending on who missed a test.
+ *
+ * Two readings of one list, and the only thing telling them apart was which
+ * fields the query happened to select. `include` on a relation returns every
+ * column, so the teacher dashboard started weighting its class averages by
+ * attendance at exams the moment the weight existed — silently, and with no
+ * test to notice.
+ *
+ * So the two questions have two functions. This one is the plain mean, and it
+ * stays the plain mean whatever the rows carry.
+ */
+export const classAverage = (enrollments = []) => {
+  const scored = enrollments.filter((e) => e.currentScore !== null && e.currentScore !== undefined);
+  if (!scored.length) return 0;
+  return Number((scored.reduce((sum, e) => sum + e.currentScore, 0) / scored.length).toFixed(1));
+};
+
 export const averageScore = (enrollments = []) => {
   const scored = enrollments.filter((e) => e.currentScore !== null && e.currentScore !== undefined);
   if (!scored.length) return 0;
+
+  const weights = scored.map((e) => Number(e.marksOutOf));
+  if (weights.every((w) => Number.isFinite(w) && w > 0)) {
+    const outOf = weights.reduce((sum, w) => sum + w, 0);
+    const pooled = scored.reduce((sum, e, i) => sum + e.currentScore * weights[i], 0);
+    return Number((pooled / outOf).toFixed(1));
+  }
+
   return Number((scored.reduce((s, e) => s + e.currentScore, 0) / scored.length).toFixed(1));
 };
 

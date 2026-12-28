@@ -312,3 +312,93 @@ describe("the same register, marked by two people at once", () => {
     expect(rows).toHaveLength(students.length);
   }, 40_000);
 });
+
+/**
+ * What the correction replaced.
+ *
+ * Making a correction overwrite the earlier mark is right — a child sat one
+ * paper and has one result. It also makes this log the only surviving record
+ * of the number that was there before, and "a parent at the counter saying it
+ * said 85 last week" is the ordinary case a school has to answer.
+ *
+ * The PATCH route has recorded both ends for a long time. These two paths —
+ * the one a teacher uses from the student screen, and the class sheet — did
+ * not, because until corrections overwrote there was still a second row to
+ * point at.
+ */
+describe("the record a school has to argue from", () => {
+  /**
+   * `audit()` is fire-and-forget on purpose — a logging problem must not fail
+   * the request it is describing — so the row lands a moment after the
+   * response does. Reading immediately picked up the previous test's entry
+   * and compared it happily, which is a green tick for the wrong row.
+   */
+  const waitForAudit = async (where, match = () => true) => {
+    for (let tries = 0; tries < 40; tries += 1) {
+      const row = await prismaRaw.auditLog.findFirst({
+        where: { instituteId: instId, ...where },
+        orderBy: { createdAt: "desc" },
+        select: { meta: true, entityId: true, createdAt: true },
+      });
+      if (row && match(row)) return row;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    return null;
+  };
+
+  it("says what a single corrected mark used to be", async () => {
+    if (skip()) return;
+    const child = students[0];
+    const put = async (obtained) =>
+      as(admin).post("/api/assessments").send({
+        studentId: child, subjectId, title: "Audit Paper", type: "TEST",
+        obtained, total: 100, term: termName, takenOn: DAY,
+      });
+
+    const made = await put(85);
+    const first = await waitForAudit({ action: "assessment.create", entityId: made.body.data.id });
+    // Nothing was replaced, so there is nothing to say about a previous mark.
+    expect(first, "no audit row was written for the first mark").not.toBeNull();
+    expect(first.meta).toBeNull();
+
+    const redone = await put(60);
+    const corrected = await waitForAudit({ action: "assessment.update", entityId: redone.body.data.id });
+    expect(corrected, "no audit row was written for the correction").not.toBeNull();
+    expect(corrected.meta).toMatchObject({
+      from: { obtained: 85, total: 100 },
+      to: { obtained: 60, total: 100 },
+      title: "Audit Paper",
+    });
+  });
+
+  it("says what each mark on a re-entered class sheet used to be", async () => {
+    if (skip()) return;
+    const sheet = (obtained) =>
+      as(admin).post("/api/assessments/bulk").send({
+        subjectId, title: "Audit Sheet", type: "EXAM", term: termName,
+        total: 50, takenOn: DAY,
+        results: students.slice(0, 2).map((id) => ({ studentId: id, obtained })),
+      });
+
+    await sheet(30);
+    const fresh = await waitForAudit(
+      { action: "assessment.bulk_create" },
+      (r) => r.meta?.title === "Audit Sheet" && r.meta?.recorded === 2
+    );
+    expect(fresh, "no audit row was written for the first sheet").not.toBeNull();
+    // A sheet that replaced nothing carries no list of replacements.
+    expect(fresh.meta.replaced).toBeUndefined();
+
+    await sheet(44);
+    const again = await waitForAudit(
+      { action: "assessment.bulk_create" },
+      (r) => r.meta?.title === "Audit Sheet" && r.meta?.updated === 2
+    );
+    expect(again, "no audit row was written for the re-entered sheet").not.toBeNull();
+    expect(again.meta.replaced).toHaveLength(2);
+    for (const change of again.meta.replaced) {
+      expect(change).toMatchObject({ from: { obtained: 30, total: 50 }, to: { obtained: 44, total: 50 } });
+      expect(change.enrollmentId).toEqual(expect.any(String));
+    }
+  });
+});
