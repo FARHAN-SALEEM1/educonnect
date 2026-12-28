@@ -220,12 +220,30 @@ export const createAssessment = asyncHandler(async (req, res) => {
     const existing = samePaperAmong(candidates, data.takenOn, timeZone);
 
     return existing
-      ? { row: await tx.assessment.update({ where: { id: existing.id }, data: { ...data, title } }), replaced: true }
+      ? {
+          row: await tx.assessment.update({ where: { id: existing.id }, data: { ...data, title } }),
+          replaced: true,
+          /**
+           * What the mark was before this replaced it.
+           *
+           * Recording a correction as "assessment.update" and nothing else
+           * was enough while a correction left the old mark standing as a
+           * second row — wrong in the figures, but at least still on screen.
+           * It now overwrites, which is right, and that makes this the only
+           * surviving record of the earlier number.
+           *
+           * A parent at the counter saying "it said 85 last week" is the
+           * ordinary case this exists for, and a school that can only answer
+           * "someone changed it" has lost the argument.
+           */
+          was: { obtained: existing.obtained, total: existing.total },
+        }
       : {
           row: await tx.assessment.create({
             data: { ...data, title, enrollmentId: enrollment.id, examTermId: examTerm?.id ?? null },
           }),
           replaced: false,
+          was: null,
         };
   });
   const existing = assessment.replaced;
@@ -238,6 +256,10 @@ export const createAssessment = asyncHandler(async (req, res) => {
     action: existing ? "assessment.update" : "assessment.create",
     entity: "Assessment",
     entityId: row.id,
+    // Both ends of a correction, so the change can be answered for later.
+    meta: assessment.was
+      ? { from: assessment.was, to: { obtained: row.obtained, total: row.total }, title: row.title }
+      : null,
   });
   // Said plainly, because a teacher who meant to add a second needs to know
   // this replaced one instead — "recorded" twice over is how the duplicates
@@ -322,7 +344,7 @@ export const bulkCreateAssessments = asyncHandler(async (req, res) => {
   // same order and cannot wait on each other for ever.
   const lockIds = [...new Set(rows.map((r) => r.enrollmentId))].sort();
 
-  const { fresh, corrected } = await prisma.$transaction(async (tx) => {
+  const { fresh, corrected, changes } = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT id FROM enrollments WHERE id = ANY(${lockIds}) ORDER BY id FOR UPDATE`;
 
     const already = await tx.assessment.findMany({
@@ -332,7 +354,10 @@ export const bulkCreateAssessments = asyncHandler(async (req, res) => {
         title: { equals: cleanTitle, mode: "insensitive" },
         ...(type ? { type } : {}),
       },
-      select: { id: true, enrollmentId: true, takenOn: true },
+      // obtained and total so a correction can say what it replaced; the
+      // bulk sheet overwrites, and this is the only record of the earlier
+      // number once it has.
+      select: { id: true, enrollmentId: true, takenOn: true, obtained: true, total: true },
     });
     // Grouped per child first, so the day comparison picks that child's own
     // sitting rather than whichever row happened to come back first.
@@ -340,7 +365,7 @@ export const bulkCreateAssessments = asyncHandler(async (req, res) => {
     for (const id of lockIds) {
       const mine = already.filter((a) => a.enrollmentId === id);
       const same = samePaperAmong(mine, takenOn, timeZone);
-      if (same) byEnrollment.set(id, same.id);
+      if (same) byEnrollment.set(id, same);
     }
 
     const toCreate = rows.filter((r) => !byEnrollment.has(r.enrollmentId));
@@ -351,11 +376,23 @@ export const bulkCreateAssessments = asyncHandler(async (req, res) => {
     }
     for (const row of toUpdate) {
       await tx.assessment.update({
-        where: { id: byEnrollment.get(row.enrollmentId) },
+        where: { id: byEnrollment.get(row.enrollmentId).id },
         data: { total: row.total, obtained: row.obtained, remarks: row.remarks, ...(row.takenOn && { takenOn: row.takenOn }) },
       });
     }
-    return { fresh: toCreate, corrected: toUpdate };
+    return {
+      fresh: toCreate,
+      corrected: toUpdate,
+      /** Both ends of every mark this sheet wrote over. */
+      changes: toUpdate.map((row) => {
+        const before = byEnrollment.get(row.enrollmentId);
+        return {
+          enrollmentId: row.enrollmentId,
+          from: { obtained: before.obtained, total: before.total },
+          to: { obtained: row.obtained, total: row.total },
+        };
+      }),
+    };
   });
 
   // Outside the transaction: a recalculation reads a good deal and holding
@@ -365,7 +402,17 @@ export const bulkCreateAssessments = asyncHandler(async (req, res) => {
   audit(req, {
     action: "assessment.bulk_create",
     entity: "Assessment",
-    meta: { subjectId, title, recorded: fresh.length, updated: corrected.length, skipped: skipped.length },
+    meta: {
+      subjectId,
+      title,
+      recorded: fresh.length,
+      updated: corrected.length,
+      skipped: skipped.length,
+      // What each replaced mark used to be. Counts alone cannot answer a
+      // parent asking why their child's number changed, and a sheet entered
+      // twice replaces every mark on it at once.
+      replaced: changes.length ? changes : undefined,
+    },
   });
 
   /**

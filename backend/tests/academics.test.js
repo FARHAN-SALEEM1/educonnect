@@ -3,6 +3,7 @@ import {
   assessmentAverage,
   attendanceSummary,
   averageScore,
+  classAverage,
   classRank,
   gradePoint,
   letterGrade,
@@ -77,6 +78,60 @@ describe("averageScore", () => {
 
   it("returns 0 rather than NaN when nothing is scored", () => {
     expect(averageScore([])).toBe(0);
+  });
+
+  it("weighs each subject by the marks it was scored out of", () => {
+    // 50/100 and 50/50 is 100 of 150 — 66.7%, not the 75% a mean of the two
+    // percentages gives. A school adds the marks up.
+    expect(averageScore([
+      { currentScore: 50, marksOutOf: 100 },
+      { currentScore: 100, marksOutOf: 50 },
+    ])).toBe(66.7);
+  });
+
+  it("falls back to a plain mean when a scored subject has no weight", () => {
+    // Dropping it would leave a real score off the child's figure.
+    expect(averageScore([
+      { currentScore: 50, marksOutOf: 100 },
+      { currentScore: 100 },
+    ])).toBe(75);
+  });
+
+  it("treats a paper recorded as out of nothing as having no weight", () => {
+    expect(averageScore([
+      { currentScore: 50, marksOutOf: 0 },
+      { currentScore: 100, marksOutOf: 50 },
+    ])).toBe(75);
+  });
+});
+
+/**
+ * The other reading of the same list, kept apart on purpose.
+ *
+ * A subject's enrolments are one row per child. Weighing those by marks lets a
+ * child who sat three papers outvote one who sat two, so a class average would
+ * move when somebody missed a test. Nothing in the shape of the rows says which
+ * question is being asked — only which function is called.
+ */
+describe("classAverage", () => {
+  it("counts every child once, however many marks they sat", () => {
+    expect(classAverage([
+      { currentScore: 50, marksOutOf: 300 },
+      { currentScore: 100, marksOutOf: 50 },
+    ])).toBe(75);
+  });
+
+  it("is the same answer with the weights stripped off", () => {
+    const rows = [{ currentScore: 40, marksOutOf: 200 }, { currentScore: 80, marksOutOf: 50 }];
+    expect(classAverage(rows)).toBe(classAverage(rows.map(({ currentScore }) => ({ currentScore }))));
+  });
+
+  it("skips unmarked children rather than counting them as zero", () => {
+    expect(classAverage([{ currentScore: 90 }, { currentScore: null }])).toBe(90);
+  });
+
+  it("returns 0 rather than NaN for a class nobody has marked", () => {
+    expect(classAverage([])).toBe(0);
   });
 });
 

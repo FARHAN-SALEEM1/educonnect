@@ -7,6 +7,7 @@ import { timeAgo, shortDay, toLegacyMessage, toLegacyUser } from "./adapters/leg
 import { downloadCsv, downloadJson, stamped } from "./utils/download.js";
 import { readImportSheet, IMPORT_COLUMNS, importTemplateRows } from "./utils/csv.js";
 import { describeClash, readDate, spellingClashes, tidyPhone } from "./utils/importTidy.js";
+import { weightedMean } from "./utils/scores.js";
 import { identify } from "./sentry.js";
 import {
   emailError, phoneError, nameError, passwordError, positiveIntError,
@@ -10066,8 +10067,10 @@ const ParentPortal=({user,db,onLogout,onReload,onUser})=>{
                 confidence and an 82/100 score for every student alike. */}
             {(()=>{
               const subs=student.subjects;
-              const mean=a=>a.length?Math.round(a.reduce((x,y)=>x+y,0)/a.length):0;
-              const projected=mean(subs.map(s=>s.pred));
+              // Weighed by marks, like the overall figure above it. Averaging
+              // the percentages put a projection of 75% beside an average of
+              // 66.7% for the same two subjects and read as improvement.
+              const projected=weightedMean(subs,r=>r.pred);
               return(
                 <>
                   <h2 style={{fontFamily:"Georgia,serif",fontSize:26,fontWeight:800,color:"#fff",marginBottom:10,lineHeight:1.2,maxWidth:560}}>
@@ -10145,12 +10148,15 @@ const ParentPortal=({user,db,onLogout,onReload,onUser})=>{
               {(()=>{
                 const subs=student.subjects;
                 if(!subs.length)return null;
-                const mean=a=>a.length?Math.round(a.reduce((x,y)=>x+y,0)/a.length):0;
                 // Only subjects that have a term behind them can be compared;
                 // with none, there is no trend to draw and the card stays away.
                 const past=subs.filter(x=>x.prev!=null);
                 if(!past.length)return null;
-                const prev=mean(past.map(s=>s.prev)),cur=mean(past.map(s=>s.score));
+                // Both ends weighed by marks, so the change is a change in the
+                // child rather than in the arithmetic. This is deliberately a
+                // figure over the comparable subjects only, so it is not the
+                // headline average and is not meant to match it.
+                const prev=weightedMean(past,r=>r.prev),cur=weightedMean(past,r=>r.score);
                 const delta=cur-prev;
                 const col=delta>0?T.success:delta<0?T.danger:T.muted;
                 return(

@@ -133,6 +133,7 @@ export const listStudents = asyncHandler(async (req, res) => {
           select: {
             id: true,
             currentScore: true,
+            marksOutOf: true,
             previousScore: true,
             letterGrade: true,
             subject: {
@@ -225,7 +226,7 @@ export const listStudents = asyncHandler(async (req, res) => {
       id: true, grade: true, section: true,
       // The same year the list reports, or the ranking would order students
       // by an average taken across different numbers of years.
-      enrollments: { where: sessionFilter(sessionId), select: { currentScore: true } },
+      enrollments: { where: sessionFilter(sessionId), select: { currentScore: true, marksOutOf: true } },
     },
   });
 
@@ -392,7 +393,7 @@ export const getStudent = asyncHandler(async (req, res) => {
     },
     select: {
       id: true,
-      enrollments: { where: sessionFilter(detailSessionId), select: { currentScore: true } },
+      enrollments: { where: sessionFilter(detailSessionId), select: { currentScore: true, marksOutOf: true } },
     },
   });
 
@@ -410,6 +411,17 @@ export const getStudent = asyncHandler(async (req, res) => {
     teacher: e.subject.teacher?.name ?? null,
     teacherId: e.subject.teacher?.id ?? null,
     score: e.currentScore,
+    /**
+     * What this subject's score was scored out of, so the portals can combine
+     * subjects the way the card does — by marks. Without it a projection or a
+     * trend built in the browser averages the percentages, and a parent reads
+     * "Overall 66.7%" beside "Projected 75%" and takes it for improvement
+     * when it is only two different arithmetics.
+     *
+     * Null where the score has no marks behind it; the readers fall back to a
+     * plain mean, as `averageScore` does.
+     */
+    marksOutOf: e.marksOutOf ?? null,
     previousScore: e.previousScore,
     grade: grading.letterGrade(e.currentScore),
     predicted: e.predictedScore ?? predictScore(e.currentScore, e.previousScore),
@@ -1295,8 +1307,29 @@ export const studentReport = asyncHandler(async (req, res) => {
         ? weightedAverage(enrollment.assessments, terms).score
         : enrollment.currentScore;
 
-  /** The enrolments shaped the way averageScore reads them. */
-  const termScores = student.enrollments.map((e) => ({ currentScore: scoreFor(e) }));
+  /**
+   * The marks `scoreFor` read, so a subject's weight in the overall matches
+   * the figure printed for it. A term card weighs that term's papers; a year
+   * card weighs the year's.
+   */
+  const rowsFor = (enrollment) =>
+    term
+      ? enrollment.assessments.filter((a) => a.examTermId === term)
+      : enrollment.assessments;
+
+  /**
+   * The enrolments shaped the way averageScore reads them.
+   *
+   * With the weight attached, the "Overall Average" box, the overall letter
+   * and the pass/fail judgement are all worked out on the marks — the same
+   * basis as the `850 / 1100` printed in the Total row. They disagreed before:
+   * 50/100 and 50/50 gave a Total of `100 / 150 = 66.7%` with an Overall
+   * Average of 75% above it and the grade for 75% beside it.
+   */
+  const termScores = student.enrollments.map((e) => ({
+    currentScore: scoreFor(e),
+    marksOutOf: marksTotal(rowsFor(e)).total || null,
+  }));
 
   /**
    * Has anything been marked in this term at all?
@@ -1375,6 +1408,11 @@ export const studentReport = asyncHandler(async (req, res) => {
         where: scoped,
         select: {
           currentScore: true,
+          // How big each subject is, so the order is by marks rather than by
+          // a mean of percentages. Only the plain-year case reads this; the
+          // other two work it out from the assessments below, which are
+          // narrowed to what the card is reporting on.
+          marksOutOf: true,
           /**
            * The marks the card's own figure is built from, so a position is
            * worked out on the same basis as the score above it. A term card
@@ -1403,10 +1441,17 @@ export const studentReport = asyncHandler(async (req, res) => {
       studentId: c.id,
       average: averageScore(
         term
-          ? c.enrollments.map((e) => ({ currentScore: assessmentAverage(e.assessments) }))
+          ? c.enrollments.map((e) => ({
+              currentScore: assessmentAverage(e.assessments),
+              marksOutOf: marksTotal(e.assessments).total || null,
+            }))
           : weighted
             ? c.enrollments.map((e) => ({
                 currentScore: weightedAverage(e.assessments, terms).score,
+                // The plain sum, not the weighted one: term weighting settles
+                // how this subject's percentage was reached, not how many
+                // marks it is worth against the next subject.
+                marksOutOf: marksTotal(e.assessments).total || null,
               }))
             : c.enrollments
       ),

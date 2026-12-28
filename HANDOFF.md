@@ -5403,6 +5403,82 @@ aur GRADUATED student ki attendance (blocker #12). Teeno par wajah section 6n ke
 
 ---
 
+## Card apne aap se jhagad raha tha — subjects ka wazan
+
+School subjects ko **marks se** jorhta hai. Islamiat 50 ka paper Mathematics ke
+100 ke paper ka aadha hai. Jis bachay ke 50/100 aur 50/50 hain, uske **100 of
+150 = 66.7%** hain. Dono percentages (50% aur 100%) ka ausat lein to 75% aata
+hai.
+
+**Dono number aik hi chhape hue card par thay.** Upar wale box mein, jo parent
+sabse pehle parhta hai: *Overall Average 75%*. Neeche Total row mein: *100 / 150
+= 66.7%*. Aur us row ke saath wala grade 75% wala tha — yani card 66.7% likh kar
+uspe **A** de raha tha, jabke uske apne scale par wo **B** hai.
+
+Class position bhi usi ghalat ausat par lagti thi. Chhote paper mein achha karne
+wala bachcha us bachay se upar aa jata jo saal bhar behtar raha.
+
+### Theek kaise hua
+
+Wazan `marksOutOf` hai — enrolment par, `recalcEnrollment` usi waqt likhti hai
+jab `currentScore` likhti hai. Percentage ko un marks se weight karein jin par
+wo bani thi, to **theek pooled figure** nikalti hai (`Σ(score × outOf) / Σ(outOf)`
+= `100 × Σobtained / Σ(outOf)`) — yani Total row se **banawat ke tor par** milti
+hai, kisi ke yaad rakhne se nahi.
+
+Jahan marks na hon wahan plain mean par wapas chali jati hai. Us subject ko
+nikal dena ziyada bura hota: bachay ka aik asli score card se gayab ho jata.
+
+### Jo is kaam mein khud aik jaal nikla
+
+`averageScore` ke **do matlab** thay, aur farq sirf itna tha ke query ne kaun se
+field uthaye:
+
+- aik bachay ke subjects jorna → **marks se weighted** ✓
+- aik subject ki poori class ka ausat → **har bachcha aik baar** ✓
+
+`include` relation ke saare columns deta hai, to wazan banate hi teacher
+dashboard ke class averages chupke se "kis ne kitne paper diye" par weighted ho
+gaye. Ab do sawal, do function: `averageScore` aur `classAverage`. Aakhri wala
+plain mean hai aur rows mein kuch bhi aaye, plain mean hi rahega.
+
+### Isay pakadne wala test
+
+`tests/subjectweight.test.js` — jaan boojh kar **be-barabar** papers. Barabar
+papers is ghalti ko poori tarah chupa lete hain (dono hisaab aik jawab dete
+hain), isi liye ye kabhi pakdi nahi gayi. Fix hatakar chalayein to paanch test
+girte hain, un mein `expected 'A' to be 'B'`.
+
+
+---
+
+## Correction ne jo mitaya, uska record
+
+Jab correction ne purana mark **replace** karna shuru kiya (jo durust hai — bachay
+ne aik paper diya, uska aik hi nateeja hota hai), to aik cheez chupke se chali
+gayi: pehle purana number aik doosri row ke tor par (ghalat ginti ke sath hi
+sahi) nazar to aata tha. Ab nahi aata.
+
+Counter par khara parent keh raha ho **"pichle hafte 85 likha tha"** — ye wo
+aam soorat-e-haal hai jiska jawab school ko dena hota hai. "Kisi ne badla tha"
+kehne wala school wo behes haar chuka hai.
+
+`PATCH /assessments/:id` ye pehle se rakhta tha (`from` aur `to`). Do raaste
+nahi rakhte thay — teacher ka single mark, aur class sheet. Ab dono rakhte hain:
+
+- single: `meta: { from, to, title }`
+- bulk: `meta.replaced: [{ enrollmentId, from, to }]`, har us mark ke liye jise
+  sheet ne mitaya
+
+`tests/markscorrection.test.js` mein do test. **Khyal rahe:** `audit()`
+fire-and-forget hai (logging ki kharabi request ko na girae), is liye row jawab
+ke zara baad aati hai. Pehli koshish mein test ne turant parh liya aur
+**pichle test ka row** utha kar khushi se pass ho gaya — ghalat row par green
+tick. Ab test apni hi row ka intezaar karta hai (`waitForAudit`, entityId par).
+
+
+---
+
 ## Sentry ki privacy — `npm run sentry:selfcheck`
 
 ```

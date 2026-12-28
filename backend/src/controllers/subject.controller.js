@@ -4,7 +4,7 @@ import { asyncHandler } from "../utils/asyncHandler.js";
 import { created, ok } from "../utils/response.js";
 import { audit } from "../utils/audit.js";
 import { currentSessionId, resolveSession } from "../services/session.service.js";
-import { averageScore, predictScore } from "../utils/academics.js";
+import { classAverage, predictScore } from "../utils/academics.js";
 import { policyFor } from "../services/grading.service.js";
 import { recalcSubject } from "../services/grading.service.js";
 import { findAccessibleSubject } from "../utils/access.js";
@@ -91,7 +91,7 @@ export const listSubjects = asyncHandler(async (req, res) => {
       // Only this year's roster: a class list that quietly carried last
       // year's students would put a promoted child back in Grade 8.
       studentCount: s.enrollments.length,
-      average: averageScore(s.enrollments),
+      average: classAverage(s.enrollments),
     }))
   );
 });
@@ -123,7 +123,7 @@ export const getSubject = asyncHandler(async (req, res) => {
 
   return ok(res, {
     ...subject,
-    average: averageScore(subject.enrollments),
+    average: classAverage(subject.enrollments),
     enrollments: subject.enrollments.map((e) => ({
       id: e.id,
       student: e.student,

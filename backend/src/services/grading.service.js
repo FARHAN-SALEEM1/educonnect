@@ -1,5 +1,5 @@
 import { prisma } from "../config/prisma.js";
-import { assessmentAverage, predictScore } from "../utils/academics.js";
+import { assessmentAverage, marksTotal, predictScore } from "../utils/academics.js";
 import { gradingFor } from "../utils/grading.js";
 import { listTerms, weightedAverage, weightingIsComplete } from "./term.service.js";
 
@@ -77,10 +77,33 @@ export async function recalcEnrollment(enrollmentId) {
     ? weightedAverage(enrollment.assessments, terms).score
     : assessmentAverage(enrollment.assessments);
 
+  /**
+   * How big this subject is, for combining it with the others.
+   *
+   * The comment above argues that a subject's own roll-up must be settled
+   * here rather than in each reader. The same is true one level up: a school
+   * combines SUBJECTS by marks, so that a paper out of 50 counts for half of
+   * one out of 100. A percentage carries no size, so nothing downstream could
+   * do that — and the result card ended up printing the pooled total,
+   * `100 / 150 = 66.7%`, directly beneath an "Overall Average" of 75% worked
+   * out by averaging 50% and 100% as though the two papers were the same
+   * size. Two arithmetics, one sheet, the same argument as before.
+   *
+   * These are the plain sums even when the terms are weighted. The weighting
+   * decides how this subject's own percentage was reached; it does not change
+   * how many marks the subject is worth against the next one.
+   *
+   * Null when there are no marks: a hand-typed score has no "out of", so it
+   * has no weight, and `averageScore` falls back rather than inventing one.
+   */
+  const size = enrollment.assessments.length ? marksTotal(enrollment.assessments) : null;
+
   return prisma.enrollment.update({
     where: { id: enrollmentId },
     data: {
       currentScore,
+      marksObtained: size?.total ? size.obtained : null,
+      marksOutOf: size?.total ? size.total : null,
       letterGrade: grading.letterGrade(currentScore),
       predictedScore: predictScore(currentScore, enrollment.previousScore),
     },

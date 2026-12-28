@@ -8,6 +8,7 @@ import { PLAN_PUBLIC } from "../utils/publicFields.js";
 import {
   attendanceSummary,
   averageScore,
+  classAverage,
   periodKey,
   periodLabel,
 } from "../utils/academics.js";
@@ -225,7 +226,7 @@ export const adminDashboard = asyncHandler(async (req, res) => {
       grade: true,
       section: true,
       rollNo: true,
-      enrollments: { where: sessionFilter(sessionId), select: { currentScore: true } },
+      enrollments: { where: sessionFilter(sessionId), select: { currentScore: true, marksOutOf: true } },
     },
   });
 
@@ -406,7 +407,7 @@ export const teacherDashboard = asyncHandler(async (req, res) => {
     grade: s.grade,
     color: s.color,
     students: s.enrollments.length,
-    average: averageScore(s.enrollments),
+    average: classAverage(s.enrollments),
   }));
 
   return ok(res, {
@@ -613,7 +614,7 @@ export const instituteReport = asyncHandler(async (req, res) => {
         grade: true,
         section: true,
         rollNo: true,
-        enrollments: { where: sessionFilter(reportSessionId), select: { currentScore: true } },
+        enrollments: { where: sessionFilter(reportSessionId), select: { currentScore: true, marksOutOf: true } },
       },
     }),
     prisma.attendance.findMany({
@@ -630,7 +631,7 @@ export const instituteReport = asyncHandler(async (req, res) => {
       where: { instituteId },
       include: {
         teacher: { select: { name: true } },
-        enrollments: { where: sessionFilter(reportSessionId), select: { currentScore: true } },
+        enrollments: { where: sessionFilter(reportSessionId), select: { currentScore: true, marksOutOf: true } },
       },
     }),
   ]);
@@ -685,7 +686,7 @@ export const instituteReport = asyncHandler(async (req, res) => {
         grade: s.grade,
         teacher: s.teacher?.name ?? "Unassigned",
         students: s.enrollments.length,
-        average: averageScore(s.enrollments),
+        average: classAverage(s.enrollments),
       }))
       .sort((a, b) => b.average - a.average),
     roster,
