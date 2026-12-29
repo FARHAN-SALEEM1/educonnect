@@ -13,6 +13,7 @@ import { PLAN_PUBLIC, withoutProviderIds } from "../utils/publicFields.js";
 import {
   effectiveStudentLimit,
   endOfCurrentPeriod,
+  SEAT_HOLDER,
   hasTrialExpired,
   subscriptionSummary,
 } from "../utils/subscription.js";
@@ -92,7 +93,7 @@ export const listInstitutes = asyncHandler(async (req, res) => {
       orderBy: [{ joinedAt: "desc" }, { id: "asc" }],
       include: {
         plan: { select: PLAN_PUBLIC },
-        _count: { select: { students: { where: { deletedAt: null } }, teachers: { where: { deletedAt: null } }, parents: { where: { deletedAt: null } }, users: true } },
+        _count: { select: { students: { where: SEAT_HOLDER }, teachers: { where: { deletedAt: null } }, parents: { where: { deletedAt: null } }, users: true } },
       },
     }),
   ]);
@@ -125,7 +126,7 @@ export const getInstitute = asyncHandler(async (req, res) => {
     where: { id: req.params.id },
     include: {
       plan: { select: PLAN_PUBLIC },
-      _count: { select: { students: { where: { deletedAt: null } }, teachers: { where: { deletedAt: null } }, parents: { where: { deletedAt: null } }, subjects: true } },
+      _count: { select: { students: { where: SEAT_HOLDER }, teachers: { where: { deletedAt: null } }, parents: { where: { deletedAt: null } }, subjects: true } },
       subscriptionInvoices: { orderBy: { period: "desc" }, take: 12 },
     },
   });
@@ -265,7 +266,7 @@ export const changePlan = asyncHandler(async (req, res) => {
   const [institute, plan] = await Promise.all([
     prisma.institute.findUnique({
       where: { id: req.params.id },
-      include: { _count: { select: { students: { where: { deletedAt: null } } } } },
+      include: { _count: { select: { students: { where: SEAT_HOLDER } } } },
     }),
     prisma.plan.findUnique({ where: { id: planId } }),
   ]);
@@ -773,7 +774,7 @@ export const updateNotificationSettings = asyncHandler(async (req, res) => {
 
 const SUB_INCLUDE = {
   plan: { select: PLAN_PUBLIC },
-  _count: { select: { students: { where: { deletedAt: null } } } },
+  _count: { select: { students: { where: SEAT_HOLDER } } },
 };
 
 const loadMyInstitute = async (instituteId) => {

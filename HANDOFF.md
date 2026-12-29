@@ -5452,6 +5452,36 @@ girte hain, un mein `expected 'A' to be 'B'`.
 
 ---
 
+## Seat wo jagah hai jo school mein hai, database ki row nahi
+
+Jo bachcha graduate ho gaya ya chala gaya, uska record **mitaya nahi ja sakta**
+— school ko saalon baad purana result card ya leaving certificate nikalna hota
+hai. Magar wo school ki seat limit ke khilaf bhi gina ja raha tha.
+
+Ye waqt ke sath marti hui kharabi hai. 500 seat wala school jo chaar saal chal
+chuka ho, uske paas har wo bachcha abhi tak seat ghere baitha hai jo kabhi
+parha. Aik subah wo kisi ko admit nahi kar sakta. Paigham kehta hai **"500 of
+500 seats used"** — aur sidha matlab yehi nikalta hai ke un bachon ke liye bara
+plan khareedo jo school mein hain hi nahi.
+
+3 seat wale school par chala kar dekha: teenon bachay GRADUATED kiye, agli
+admission **400** se radd hui. Fix ke baad **201**.
+
+Usool aik jagah hai — `SEAT_HOLDER` (`utils/subscription.js`) — aur har us
+query par lagta hai jo seat ka faisla ya uska izhaar karti hai (admission ka
+locked count, dono dashboards, institute ki tafseel, plan badalne ka guard,
+platform ki fehrist).
+
+**`INACTIVE` jaan boojh kar abhi bhi seat ghere rakhta hai.** Wo waqfa hai,
+rukhsati nahi — mo'attal bachcha, ya wo khandan jisne fees nahi di — aur school
+unhein wapas aane ka muntazir hai. Seat chhorh dete to school bachon ko
+"inactive" lagakar apni had se zyada bachay rakh sakta tha.
+
+`tests/seatsafterleaving.test.js`. Fix hata kar chalayein to do test girte hain.
+
+
+---
+
 ## Correction ne jo mitaya, uska record
 
 Jab correction ne purana mark **replace** karna shuru kiya (jo durust hai — bachay

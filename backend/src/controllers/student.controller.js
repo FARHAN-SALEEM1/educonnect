@@ -20,7 +20,7 @@ import {
 import { gradingFor } from "../utils/grading.js";
 import { ensureTerms, resolveTerm, weightedAverage, weightingIsComplete } from "../services/term.service.js";
 import { generateInsightsForStudent } from "../services/insight.service.js";
-import { assertSeatsAvailable, seatsRemaining } from "../utils/subscription.js";
+import { assertSeatsAvailable, SEAT_HOLDER, seatsRemaining } from "../utils/subscription.js";
 import { balanceOf, isOutstanding } from "../utils/fees.js";
 import {
   currentSessionId,
@@ -573,7 +573,7 @@ export const createStudent = asyncHandler(async (req, res) => {
   // reported a seat free while this refused to use it.
   const institute = await prisma.institute.findUnique({
     where: { id: instituteId },
-    include: { plan: { select: PLAN_PUBLIC }, _count: { select: { students: { where: { deletedAt: null } } } } },
+    include: { plan: { select: PLAN_PUBLIC }, _count: { select: { students: { where: SEAT_HOLDER } } } },
   });
   if (!institute) throw ApiError.notFound("Institute not found");
 
@@ -603,7 +603,7 @@ export const createStudent = asyncHandler(async (req, res) => {
    */
   const seatGuard = async (tx) => {
     await tx.$executeRaw`SELECT id FROM institutes WHERE id = ${instituteId} FOR UPDATE`;
-    const live = await tx.student.count({ where: { instituteId, deletedAt: null } });
+    const live = await tx.student.count({ where: { instituteId, ...SEAT_HOLDER } });
     assertSeatsAvailable(institute, live, 1);
   };
 
@@ -695,7 +695,7 @@ export const importStudents = asyncHandler(async (req, res) => {
   // import must not be blocked by seats that removed students still hold.
   const institute = await prisma.institute.findUnique({
     where: { id: instituteId },
-    include: { plan: { select: PLAN_PUBLIC }, _count: { select: { students: { where: { deletedAt: null } } } } },
+    include: { plan: { select: PLAN_PUBLIC }, _count: { select: { students: { where: SEAT_HOLDER } } } },
   });
   if (!institute) throw ApiError.notFound("Institute not found");
 

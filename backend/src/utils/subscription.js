@@ -11,6 +11,35 @@ import { count } from "./plural.js";
  */
 
 /**
+ * Which students a school is paying a seat for.
+ *
+ * A seat is a place in the school, not a row in the database. A child who has
+ * graduated or transferred out has left; their records stay — a school must be
+ * able to produce an old result card or a leaving certificate years later, so
+ * deleting them is not an option — but they are no longer on the roll.
+ *
+ * Counting them was quietly fatal over time. A school capped at 500 that has
+ * run for four years has every child it ever taught still holding a seat, and
+ * one day it simply cannot admit anyone: *500 of 500 seats used*, with 300
+ * children actually attending. Nothing in the message hints at the reason, and
+ * the obvious reading is that the school must buy a bigger plan to hold pupils
+ * it does not have. Demonstrated on a school capped at 3 whose three pupils had
+ * all graduated: the next admission was refused.
+ *
+ * INACTIVE deliberately still holds a seat. It is a pause — a suspended child,
+ * a family that has not paid — and the school expects them back; freeing the
+ * seat would let a school carry more pupils than it pays for by marking them
+ * inactive. Only the two states that mean *gone* release one.
+ */
+export const SEAT_HOLDER = {
+  deletedAt: null,
+  status: { notIn: ["GRADUATED", "TRANSFERRED"] },
+};
+
+/** The `_count` select shape, so no caller has to remember the rule. */
+export const SEAT_COUNT = { students: { where: SEAT_HOLDER } };
+
+/**
  * @param {{ studentLimit?: number|null, plan?: { maxStudents: number } }} institute
  * @returns {number} the seat cap actually in force
  */

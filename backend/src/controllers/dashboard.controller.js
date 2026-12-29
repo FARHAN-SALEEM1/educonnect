@@ -15,6 +15,7 @@ import {
 import { DEFAULT_TIMEZONE, daysBefore, isoDayOfWeek, todayIn } from "../utils/dates.js";
 import {
   effectiveStudentLimit,
+  SEAT_HOLDER,
   seatsRemaining,
   subscriptionSummary,
 } from "../utils/subscription.js";
@@ -76,7 +77,7 @@ export const superAdminDashboard = asyncHandler(async (_req, res) => {
         orderBy: { joinedAt: "desc" },
         // `_count` is a nested read the soft-delete extension doesn't reach,
         // so removed students would otherwise inflate each school's headline.
-        include: { plan: { select: PLAN_PUBLIC }, _count: { select: { students: { where: { deletedAt: null } } } } },
+        include: { plan: { select: PLAN_PUBLIC }, _count: { select: { students: { where: SEAT_HOLDER } } } },
       }),
       prisma.subscriptionInvoice.findMany({
         where: { period: { in: lastNMonths(12) } },

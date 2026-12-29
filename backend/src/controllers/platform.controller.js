@@ -5,6 +5,7 @@ import { ok, paginate, pageMeta } from "../utils/response.js";
 import { audit } from "../utils/audit.js";
 import { periodLabel } from "../utils/academics.js";
 import { count } from "../utils/plural.js";
+import { SEAT_HOLDER } from "../utils/subscription.js";
 
 /**
  * Defaults for platform settings. Seeded on first read so a fresh database
@@ -85,7 +86,7 @@ export const updatePlan = asyncHandler(async (req, res) => {
     // Only live students may block a seat-cap reduction — counting removed
     // ones would refuse a legitimate downgrade on seats nobody occupies.
     include: {
-      institutes: { select: { _count: { select: { students: { where: { deletedAt: null } } } } } },
+      institutes: { select: { _count: { select: { students: { where: SEAT_HOLDER } } } } },
     },
   });
   if (!plan) throw ApiError.notFound("Plan not found");
